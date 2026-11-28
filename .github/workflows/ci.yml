@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Test
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: polka
+          POSTGRES_PASSWORD: polka_dev_password
+          POSTGRES_DB: polka_social
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U polka -d polka_social"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgresql://polka:polka_dev_password@localhost:5432/polka_social
+      PROBE_HARNESS_ADMIN_URL: postgresql://polka:polka_dev_password@localhost:5432/polka_social
+      AUTH_SECRET: ci-auth-secret-not-for-production
+      AUTH_DEV_MAILBOX: "true"
+      AUTH_ALLOW_PUBLIC_REGISTRATION: "true"
+      STORAGE_DRIVER: local
+      LOCAL_STORAGE_DIR: ./data/media
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Install ffmpeg and PostgreSQL client
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg postgresql-client
+      - name: Check VPS script syntax
+        run: bash -n scripts/lib/vps-common.sh scripts/backup-vps.sh scripts/restore-vps.sh scripts/vps-up.sh scripts/vps-pull.sh scripts/vps-migrate.sh scripts/vps-rollback.sh scripts/tests/vps-ops.test.sh
+      - run: npm ci
+      - run: npx prisma generate
+      - run: npx prisma migrate deploy
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
