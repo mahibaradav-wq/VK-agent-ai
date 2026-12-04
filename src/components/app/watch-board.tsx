@@ -56,6 +56,7 @@ export type WatchIdeaView = {
 export function WatchBoard({
   workspaceId,
   projectId,
+  projectName = "этого проекта",
   canConnect: _canConnect,
   canGenerate,
   canApply,
@@ -69,6 +70,7 @@ export function WatchBoard({
 }: {
   workspaceId: string;
   projectId?: string;
+  projectName?: string;
   canConnect: boolean;
   canGenerate: boolean;
   canApply: boolean;
@@ -127,7 +129,7 @@ export function WatchBoard({
       {ideas.length === 0 ? (
         <StatusBanner tone="info">
           Идей для стены ВК пока нет. Нажмите «Предложить идеи» — агент прочитает наблюдаемые сообщества и предложит темы
-          для «Дом по полочкам». Во ВК ничего не публикуется.
+          для «{projectName}». Во ВК ничего не публикуется.
         </StatusBanner>
       ) : null}
 
@@ -205,7 +207,7 @@ export function WatchBoard({
       <Card className="grid gap-3">
         <p className="text-xs font-bold uppercase tracking-[0.16em] text-brand-dark">Собрать идеи для ВК</p>
         <p className="text-sm text-ink/70">
-          ChatGPT читает стены наблюдаемых сообществ и предлагает темы для «Дом по полочкам». Тем же ключом пишет пост и
+          ChatGPT читает стены наблюдаемых сообществ и предлагает темы для «{projectName}». Тем же ключом пишет пост и
           рисует визуал. Чужие тексты не копируются.
         </p>
         {aiProvider !== "openai" ? (
