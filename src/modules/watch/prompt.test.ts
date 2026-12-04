@@ -11,6 +11,11 @@ describe("watch idea brief", () => {
     expect(prompt).toContain("Хук первой строки: Куда деть 12 баночек");
   });
 
+  it("uses the selected project name instead of a fixed workspace brand", () => {
+    expect(ideaToAgentPrompt("Тема || Причина || Хук", "Нина Дарина расскажет")).toContain("сообщества «Нина Дарина расскажет»");
+    expect(ideaToAgentPrompt("Тема || Причина || Хук", "  ")).toContain("сообщества «наше сообщество»");
+  });
+
   it("opens the agent brief with VK as the platform", () => {
     const item = "Специи на вид || why || hook";
     const href = watchIdeaAgentHref(item);
