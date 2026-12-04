@@ -135,7 +135,7 @@ export async function sendWatchIdeaToStudio(formData: FormData) {
   );
   revalidateWatch();
   revalidatePath("/app/studio");
-  redirect(watchIdeaAgentHref(item));
+  redirect(watchIdeaAgentHref(item, activeProject.name));
 }
 
 export async function dismissWatchIdea(formData: FormData) {
