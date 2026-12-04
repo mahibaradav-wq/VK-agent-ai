@@ -14,9 +14,9 @@ export function ideaToAgentPrompt(item: string, projectName = "наше сооб
     .join("\n");
 }
 
-export function watchIdeaAgentHref(item: string) {
+export function watchIdeaAgentHref(item: string, projectName = "наше сообщество") {
   const params = new URLSearchParams({
-    prompt: ideaToAgentPrompt(item),
+    prompt: ideaToAgentPrompt(item, projectName),
     platform: "vk",
   });
   return `/app/studio?${params.toString()}#agent-brief`;
