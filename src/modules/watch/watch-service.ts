@@ -381,8 +381,10 @@ export function createWatchService(
       input: { brief?: string; projectId?: string },
     ): Promise<{ request: PublicAiRequest; posts: WatchedPost[] }> {
       await access.requirePermission(userId, workspaceId, "ai.generate");
+      const project = input.projectId
+        ? await db.project.findUnique({ where: { id: input.projectId } })
+        : null;
       if (input.projectId) {
-        const project = await db.project.findUnique({ where: { id: input.projectId } });
         assertActiveProject(workspaceId, project);
       }
       const { token } = await requireToken(workspaceId);
@@ -443,12 +445,13 @@ export function createWatchService(
       }
 
       const workspace = await db.workspace.findUniqueOrThrow({ where: { id: workspaceId } });
-      const brief = input.brief?.trim() || `Бренд: ${workspace.name}. Организация хранения, дом и кухня.`;
+      const projectName = project?.name?.trim() || workspace.name;
+      const brief = input.brief?.trim() || `Бренд: ${projectName}. Организация хранения, дом и кухня.`;
       const prompt = [
         `Бриф бренда:\n${brief}`,
         "Недавние посты чужих сообществ ВКонтакте (не копировать, а предложить свои темы для нашей стены ВК):",
         summarizePosts(ideaPosts),
-        "Предложи 6 оригинальных идей постов на стену ВКонтакте для сообщества «Дом по полочкам».",
+        `Предложи 6 оригинальных идей постов на стену ВКонтакте для сообщества «${projectName}».`,
         "Каждый item: «Заголовок || Почему сейчас || Хук первой строки».",
         "Пиши как пост ВК, не как пост Telegram. Не выдумывай охват и не обещай, что пост уже опубликован.",
       ].join("\n\n");
@@ -538,7 +541,7 @@ export function createWatchService(
       if (updated.count !== 1) {
         throw new AccessError(409, "Эту идею уже обработали в другом действии. Обновите страницу.");
       }
-      return { request, item, remaining };
+      return { request, item, remaining, projectName: project.name };
     },
 
     async consumeIdea(userId: string, workspaceId: string, requestId: string, itemIndex: number, projectId: string) {
@@ -574,7 +577,7 @@ export function createWatchService(
       let composed: Awaited<ReturnType<typeof ai.composeAgentPost>>;
       try {
         composed = await ai.composeAgentPost(userId, workspaceId, {
-          prompt: ideaToAgentPrompt(taken.item),
+          prompt: ideaToAgentPrompt(taken.item, taken.projectName),
           tone: "friendly",
           length: "medium",
           platform: "vk",
