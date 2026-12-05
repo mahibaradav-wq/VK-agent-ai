@@ -217,7 +217,7 @@ describe("VK watch idea agent", () => {
     expect(collected.posts[0]?.text).toMatch(/специй/);
     expect(collected.request.kind).toBe(WATCH_IDEAS_KIND);
     expect(collected.request.items[0]).toMatch(/Специи/);
-    expect(provider.prompts.some((entry) => entry.includes(`сообществу «${activeProject.name}»`))).toBe(true);
+    expect(provider.prompts.some((entry) => entry.includes(`сообщества «${activeProject.name}»`))).toBe(true);
 
     const post = await watch.applyIdea(owner.userId, owner.workspaceId, collected.request.id, 0, owner.projectId);
     expect(post.targets.map((target) => target.platform)).toEqual(["vk"]);
