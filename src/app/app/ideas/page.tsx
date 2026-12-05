@@ -53,6 +53,7 @@ export default async function IdeasPage() {
         <WatchBoard
           workspaceId={activeMembership.workspaceId}
           projectId={activeProject?.id}
+          projectName={activeProject?.name ?? "этого проекта"}
           canConnect={hasPermission(activeMembership.role, "social.connect")}
           canGenerate={hasPermission(activeMembership.role, "ai.generate")}
           canApply={hasPermission(activeMembership.role, "post.create")}

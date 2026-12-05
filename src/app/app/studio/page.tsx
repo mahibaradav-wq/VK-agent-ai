@@ -49,16 +49,18 @@ export default async function StudioPage({
     ai.workspaceStatus(session.user.id, activeMembership.workspaceId),
     ai.usage(session.user.id, activeMembership.workspaceId),
     posts.listStudioCards(session.user.id, activeMembership.workspaceId, activeProject?.id),
-    prisma.socialAccount.findFirst({
-      where: {
-        workspaceId: activeMembership.workspaceId,
-        platform: "vk",
-        status: "connected",
-        ...(activeProject ? { OR: [{ projectId: activeProject.id }, { projectId: null }] } : {}),
-      },
-      include: { capabilities: true },
-      orderBy: { updatedAt: "desc" },
-    }),
+    activeProject
+      ? prisma.socialAccount.findFirst({
+          where: {
+            workspaceId: activeMembership.workspaceId,
+            projectId: activeProject.id,
+            platform: "vk",
+            status: "connected",
+          },
+          include: { capabilities: true },
+          orderBy: { updatedAt: "desc" },
+        })
+      : Promise.resolve(null),
   ]);
   const vkCarouselReady = Boolean(
     vkAccount?.capabilities.some((item) => item.name === "publish_carousel" && item.enabled),
