@@ -225,9 +225,12 @@ describe("VK watch idea agent", () => {
     expect(post.versions[0]?.body).toMatch(/стены ВК/);
     expect(post.media).toHaveLength(1);
     expect(post.media[0]?.mediaId).not.toBe(leftover.id);
-    expect(provider.prompts.some((entry) => entry.startsWith("post:vk:") && entry.includes(ideaToAgentPrompt(idea)))).toBe(
-      true,
-    );
+    const activeProject = await projects.get(owner.userId, owner.workspaceId, owner.projectId);
+    expect(
+      provider.prompts.some(
+        (entry) => entry.startsWith("post:vk:") && entry.includes(ideaToAgentPrompt(idea, activeProject.name)),
+      ),
+    ).toBe(true);
     expect(provider.imagePrompts[0]).toContain("Специи на виду у всех");
     expect(await prisma.mediaAsset.count({ where: { workspaceId: owner.workspaceId } })).toBe(2);
   });
