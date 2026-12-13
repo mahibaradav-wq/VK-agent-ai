@@ -385,22 +385,30 @@ describe("persisted media cleanup", () => {
     const asset = await storedAsset(storage, owner);
     const created = await jobFor(asset);
 
-    const realUpdateMany = prisma.mediaCleanupJob.updateMany.bind(prisma.mediaCleanupJob);
-    const spy = vi.spyOn(prisma.mediaCleanupJob, "updateMany");
-    spy.mockImplementation(((args: Parameters<typeof realUpdateMany>[0]) => {
-      if (args.data.status === "completed") {
-        return Promise.reject(new Error("db_connection_lost"));
-      }
-      return realUpdateMany(args);
-    }) as never);
+    const failPrisma = prisma.$extends({
+      query: {
+        mediaCleanupJob: {
+          async updateMany({ args, query }) {
+            if (
+              args.data &&
+              typeof args.data === "object" &&
+              "status" in args.data &&
+              args.data.status === "completed"
+            ) {
+              throw new Error("db_connection_lost");
+            }
+            return query(args);
+          },
+        },
+      },
+    }) as typeof prisma;
 
-    const result = await processMediaCleanup(prisma, storage, created.id);
+    const result = await processMediaCleanup(failPrisma, storage, created.id);
     expect(result).toMatchObject({ state: "pending", reason: "completion_failed" });
     expect(remove).toHaveBeenCalledTimes(1);
     expect(await exists(asset.storageKey)).toBe(false);
     expect(await job(created.id)).toMatchObject({ status: "pending", storageDeleted: false });
 
-    spy.mockRestore();
     await prisma.mediaCleanupJob.update({ where: { id: created.id }, data: { leaseUntil: new Date(Date.now() - 1_000) } });
     await expect(processMediaCleanup(prisma, storage, created.id)).resolves.toEqual({ state: "completed" });
     expect(remove).toHaveBeenCalledTimes(2);

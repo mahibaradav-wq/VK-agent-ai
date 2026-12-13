@@ -22,20 +22,63 @@ export const MEDIA_CLEANUP_STATUS = {
 
 export const UPLOAD_DRIVER_MISMATCH_ERROR_PREFIX = "upload_reported_driver_mismatch";
 
-const MEDIA_CLEANUP_JOB_ADVISORY_NAMESPACE = 0x4d434a;
+export const MEDIA_CLEANUP_JOB_ADVISORY_NAMESPACE = 0x4d434a;
+const MEDIA_CLEANUP_ORPHAN_ADVISORY_NAMESPACE = 0x4d434f;
 
-async function withMediaCleanupJobCoordinationLock<T>(
+type MediaCleanupDb = PrismaClient | Prisma.TransactionClient;
+
+async function lockMediaCleanupJobForTransaction(tx: Prisma.TransactionClient, jobId: string) {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(${MEDIA_CLEANUP_JOB_ADVISORY_NAMESPACE}::int, hashtext(${jobId}))`;
+}
+
+/** Short DB mutations (tag mismatch, quarantine) serialized per job via transaction-scoped advisory lock. */
+async function withMediaCleanupJobStateMutation<T>(
   db: PrismaClient,
   jobId: string,
-  fn: () => Promise<T>,
+  fn: (tx: Prisma.TransactionClient) => Promise<T>,
 ): Promise<T> {
-  const lockNamespace = MEDIA_CLEANUP_JOB_ADVISORY_NAMESPACE;
-  await db.$executeRaw`SELECT pg_advisory_lock(${lockNamespace}::int, hashtext(${jobId}))`;
-  try {
-    return await fn();
-  } finally {
-    await db.$executeRaw`SELECT pg_advisory_unlock(${lockNamespace}::int, hashtext(${jobId}))`;
+  return db.$transaction(async (tx) => {
+    await lockMediaCleanupJobForTransaction(tx, jobId);
+    return fn(tx);
+  });
+}
+
+/**
+ * External delete holds a session advisory lock on the same Prisma transaction connection from
+ * authorize through storage.delete and completion, so upload mismatch cannot interleave.
+ * The transaction stays open during storage.delete (idle-in-transaction); timeout matches
+ * cleanupExternalDeleteLeaseMs so the pool slot is bounded.
+ */
+async function withMediaCleanupJobExternalDeleteCoordination<T>(
+  db: PrismaClient,
+  jobId: string,
+  storage: StorageDriver,
+  fn: (tx: Prisma.TransactionClient) => Promise<T>,
+): Promise<T> {
+  const timeoutMs = cleanupExternalDeleteLeaseMs(storage) + 15_000;
+  return db.$transaction(
+    async (tx) => {
+      const lockNamespace = MEDIA_CLEANUP_JOB_ADVISORY_NAMESPACE;
+      await tx.$executeRaw`SELECT pg_advisory_lock(${lockNamespace}::int, hashtext(${jobId}))`;
+      try {
+        return await fn(tx);
+      } finally {
+        await tx.$executeRaw`SELECT pg_advisory_unlock(${lockNamespace}::int, hashtext(${jobId}))`;
+      }
+    },
+    { maxWait: 15_000, timeout: timeoutMs },
+  );
+}
+
+/** Test hook: session coordination lock must not leak after worker operations. */
+export async function isMediaCleanupJobCoordinationLockAvailable(db: PrismaClient, jobId: string) {
+  const rows = await db.$queryRaw<{ acquired: boolean }[]>`
+    SELECT pg_try_advisory_lock(${MEDIA_CLEANUP_JOB_ADVISORY_NAMESPACE}::int, hashtext(${jobId})) AS acquired`;
+  const acquired = rows[0]?.acquired === true;
+  if (acquired) {
+    await db.$executeRaw`SELECT pg_advisory_unlock(${MEDIA_CLEANUP_JOB_ADVISORY_NAMESPACE}::int, hashtext(${jobId}))`;
   }
+  return acquired;
 }
 
 function orphanCleanupAdvisoryKey(workspaceId: string, storageKey: string) {
@@ -59,7 +102,7 @@ export function cleanupExternalDeleteLeaseMs(storage: StorageDriver) {
 }
 
 export async function renewMediaCleanupProcessingLease(
-  db: PrismaClient,
+  db: MediaCleanupDb,
   jobId: string,
   leaseOwner: string,
   leaseMs: number,
@@ -303,7 +346,7 @@ export async function findActiveMediaCleanupJobForStorageKey(
 
 export async function enqueueOrphanObjectCleanup(db: PrismaClient, input: MediaCleanupInput) {
   return db.$transaction(async (tx) => {
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${orphanCleanupAdvisoryKey(input.workspaceId, input.storageKey)}))`;
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(${MEDIA_CLEANUP_ORPHAN_ADVISORY_NAMESPACE}::int, hashtext(${orphanCleanupAdvisoryKey(input.workspaceId, input.storageKey)}))`;
     const existing = await tx.mediaCleanupJob.findFirst({
       where: {
         workspaceId: input.workspaceId,
@@ -395,8 +438,8 @@ export async function tagUploadDriverMismatchOnReservation(
   reason: string,
 ) {
   const baseReason = reason.slice(0, 400);
-  await withMediaCleanupJobCoordinationLock(db, jobId, async () => {
-    await db.mediaCleanupJob.updateMany({
+  await withMediaCleanupJobStateMutation(db, jobId, async (tx) => {
+    await tx.mediaCleanupJob.updateMany({
       where: { id: jobId, status: MEDIA_CLEANUP_STATUS.processing },
       data: {
         lastError: baseReason,
@@ -431,25 +474,28 @@ export async function resolveDriverMismatchUploadReservation(
   if (cancelled.count === 1) return "cancelled";
 
   const quarantineReason = `${baseReason}:cancel_failed:lease_lost`.slice(0, 500);
-  const quarantined = await db.mediaCleanupJob.updateMany({
-    where: {
-      id: jobId,
-      status: MEDIA_CLEANUP_STATUS.processing,
-      OR: [
-        { leaseOwner: uploadLeaseOwner },
-        { leaseUntil: null },
-        { leaseUntil: { lte: now } },
-      ],
-    },
-    data: {
-      status: MEDIA_CLEANUP_STATUS.manual_review,
-      leaseOwner: null,
-      processingAt: null,
-      leaseUntil: null,
-      lastError: quarantineReason,
-      storageDeleted: false,
-    },
-  });
+  const quarantined = await withMediaCleanupJobStateMutation(db, jobId, async (tx) =>
+    tx.mediaCleanupJob.updateMany({
+      where: {
+        id: jobId,
+        status: MEDIA_CLEANUP_STATUS.processing,
+        OR: [
+          { leaseOwner: uploadLeaseOwner },
+          { leaseUntil: null },
+          { leaseUntil: { lte: now } },
+        ],
+      },
+      data: {
+        status: MEDIA_CLEANUP_STATUS.manual_review,
+        leaseOwner: null,
+        processingAt: null,
+        leaseUntil: null,
+        lastError: quarantineReason,
+        storageDeleted: false,
+        deleteFence: { increment: 1 },
+      },
+    }),
+  );
   if (quarantined.count === 1) return "quarantined";
 
   return "deferred";
@@ -536,8 +582,8 @@ type DbPhase =
     }
   | { outcome: "lease_lost" };
 
-export async function authorizeExternalStorageDelete(
-  db: PrismaClient,
+async function authorizeExternalStorageDeleteOn(
+  db: MediaCleanupDb,
   jobId: string,
   leaseOwner: string,
   storageDriver: string,
@@ -558,6 +604,109 @@ export async function authorizeExternalStorageDelete(
     data: { processingAt: new Date() },
   });
   return authorized.count === 1;
+}
+
+export async function authorizeExternalStorageDelete(
+  db: PrismaClient,
+  jobId: string,
+  leaseOwner: string,
+  storageDriver: string,
+  deleteFence: number,
+) {
+  return authorizeExternalStorageDeleteOn(db, jobId, leaseOwner, storageDriver, deleteFence);
+}
+
+async function completeExternalStorageDeleteOn(
+  db: MediaCleanupDb,
+  jobId: string,
+  leaseOwner: string,
+  deleteFence: number,
+) {
+  const completed = await db.mediaCleanupJob.updateMany({
+    where: {
+      id: jobId,
+      leaseOwner,
+      status: MEDIA_CLEANUP_STATUS.processing,
+      deleteFence,
+      OR: [
+        { lastError: null },
+        { NOT: { lastError: { startsWith: UPLOAD_DRIVER_MISMATCH_ERROR_PREFIX } } },
+      ],
+    },
+    data: {
+      status: MEDIA_CLEANUP_STATUS.completed,
+      storageDeleted: true,
+      leaseOwner: null,
+      processingAt: null,
+      leaseUntil: null,
+      lastError: null,
+    },
+  });
+  return completed.count === 1;
+}
+
+async function releaseProcessingToPendingOn(
+  db: MediaCleanupDb,
+  jobId: string,
+  leaseOwner: string,
+  error: unknown,
+  retryDelay: number,
+) {
+  const released = await db.mediaCleanupJob.updateMany({
+    where: { id: jobId, leaseOwner, status: MEDIA_CLEANUP_STATUS.processing },
+    data: {
+      status: MEDIA_CLEANUP_STATUS.pending,
+      leaseOwner: null,
+      processingAt: null,
+      leaseUntil: new Date(Date.now() + retryDelay),
+      lastError: errorText(error),
+    },
+  });
+  return released.count === 1;
+}
+
+async function quarantineMismatchProcessingJobOn(
+  db: MediaCleanupDb,
+  jobId: string,
+  leaseOwner: string,
+) {
+  const quarantined = await db.mediaCleanupJob.updateMany({
+    where: {
+      id: jobId,
+      leaseOwner,
+      status: MEDIA_CLEANUP_STATUS.processing,
+      lastError: { startsWith: UPLOAD_DRIVER_MISMATCH_ERROR_PREFIX },
+    },
+    data: {
+      status: MEDIA_CLEANUP_STATUS.manual_review,
+      leaseOwner: null,
+      processingAt: null,
+      leaseUntil: null,
+      storageDeleted: false,
+      deleteFence: { increment: 1 },
+    },
+  });
+  return quarantined.count === 1;
+}
+
+async function resolveAuthorizeFailureOn(
+  db: MediaCleanupDb,
+  jobId: string,
+  leaseOwner: string,
+): Promise<MediaCleanupResult> {
+  const refreshed = await db.mediaCleanupJob.findUnique({
+    where: { id: jobId },
+    select: { status: true, lastError: true },
+  });
+  if (refreshed?.status === MEDIA_CLEANUP_STATUS.manual_review) {
+    return { state: "already_done", status: "manual_review" };
+  }
+  if (hasUploadDriverMismatchMarker(refreshed?.lastError)) {
+    if (await quarantineMismatchProcessingJobOn(db, jobId, leaseOwner)) {
+      return { state: "cancelled", reason: "upload_driver_mismatch_tagged" };
+    }
+  }
+  return { state: "lease_lost" };
 }
 
 export async function reconcileLateUploadObject(
@@ -691,95 +840,74 @@ export async function processMediaCleanup(
     if (phase.outcome === "lease_lost") return { state: "lease_lost" };
     if (phase.outcome === "cancelled") return { state: "cancelled", reason: phase.reason };
 
-  return await withMediaCleanupJobCoordinationLock(db, job.id, async () => {
-    if (!(await renewMediaCleanupProcessingLease(db, job.id, leaseOwner, cleanupExternalDeleteLeaseMs(storage)))) {
-      return { state: "lease_lost" } as MediaCleanupResult;
-    }
-
-    const handleAuthorizeFailure = async (): Promise<MediaCleanupResult> => {
-      await sweepDriverMismatchQuarantineCandidates(db);
-      const refreshed = await db.mediaCleanupJob.findUnique({
-        where: { id: job.id },
-        select: { status: true, lastError: true },
-      });
-      if (refreshed?.status === MEDIA_CLEANUP_STATUS.manual_review) {
-        return { state: "already_done", status: "manual_review" };
-      }
-      if (hasUploadDriverMismatchMarker(refreshed?.lastError)) {
-        const quarantined = await db.mediaCleanupJob.updateMany({
-          where: {
-            id: job.id,
-            leaseOwner,
-            status: MEDIA_CLEANUP_STATUS.processing,
-            lastError: { startsWith: UPLOAD_DRIVER_MISMATCH_ERROR_PREFIX },
-          },
-          data: {
-            status: MEDIA_CLEANUP_STATUS.manual_review,
-            leaseOwner: null,
-            processingAt: null,
-            leaseUntil: null,
-            storageDeleted: false,
-            deleteFence: { increment: 1 },
-          },
-        });
-        if (quarantined.count === 1) {
-          return { state: "cancelled", reason: "upload_driver_mismatch_tagged" };
-        }
-      }
-      return { state: "lease_lost" };
-    };
-
     if (
-      !(await authorizeExternalStorageDelete(
+      !(await renewMediaCleanupProcessingLease(
         db,
         job.id,
         leaseOwner,
-        storage.driver,
-        phase.deleteFence,
+        cleanupExternalDeleteLeaseMs(storage),
       ))
     ) {
-      return handleAuthorizeFailure();
+      return { state: "lease_lost" };
     }
 
-    const deleteObject = storage.delete;
-    if (!deleteObject) {
-      return { state: "cancelled", reason: "storage_delete_unavailable" };
-    }
-
-    try {
-      await deleteObject.call(storage, job.storageKey);
-    } catch (error) {
-      await releaseQuietly(db, job.id, leaseOwner, `storage_delete_failed:${errorText(error)}`, attempts);
-      return { state: "pending", reason: "storage_delete_failed", error };
-    }
-
-    try {
-      const completed = await db.mediaCleanupJob.updateMany({
-        where: {
-          id: job.id,
-          leaseOwner,
-          status: MEDIA_CLEANUP_STATUS.processing,
-          deleteFence: phase.deleteFence,
-          OR: [
-            { lastError: null },
-            { NOT: { lastError: { startsWith: UPLOAD_DRIVER_MISMATCH_ERROR_PREFIX } } },
-          ],
-        },
-        data: {
-          status: MEDIA_CLEANUP_STATUS.completed,
-          storageDeleted: true,
-          leaseOwner: null,
-          processingAt: null,
-          leaseUntil: null,
-          lastError: null,
+    return await withMediaCleanupJobExternalDeleteCoordination(db, job.id, storage, async (tx) => {
+      const snapshot = await tx.mediaCleanupJob.findUnique({
+        where: { id: job.id },
+        select: {
+          leaseOwner: true,
+          status: true,
+          storageDriver: true,
+          deleteFence: true,
+          lastError: true,
         },
       });
-      return completed.count === 1 ? { state: "completed" } : await handleAuthorizeFailure();
-    } catch (error) {
-      await releaseQuietly(db, job.id, leaseOwner, `completion_failed:${errorText(error)}`, attempts);
-      return { state: "pending", reason: "completion_failed", error };
-    }
-  });
+      const authorized =
+        snapshot?.leaseOwner === leaseOwner &&
+        snapshot.status === MEDIA_CLEANUP_STATUS.processing &&
+        snapshot.storageDriver === storage.driver &&
+        snapshot.deleteFence === phase.deleteFence &&
+        !hasUploadDriverMismatchMarker(snapshot.lastError);
+
+      if (!authorized) {
+        await sweepDriverMismatchQuarantineCandidates(db);
+        return resolveAuthorizeFailureOn(tx, job.id, leaseOwner);
+      }
+
+      const deleteObject = storage.delete;
+      if (!deleteObject) {
+        return { state: "cancelled", reason: "storage_delete_unavailable" };
+      }
+
+      try {
+        await deleteObject.call(storage, job.storageKey);
+      } catch (error) {
+        await releaseProcessingToPendingOn(
+          tx,
+          job.id,
+          leaseOwner,
+          `storage_delete_failed:${errorText(error)}`,
+          retryDelayMs(attempts),
+        );
+        return { state: "pending", reason: "storage_delete_failed", error };
+      }
+
+      try {
+        if (await completeExternalStorageDeleteOn(tx, job.id, leaseOwner, phase.deleteFence)) {
+          return { state: "completed" };
+        }
+        return resolveAuthorizeFailureOn(tx, job.id, leaseOwner);
+      } catch (error) {
+        await releaseProcessingToPendingOn(
+          tx,
+          job.id,
+          leaseOwner,
+          `completion_failed:${errorText(error)}`,
+          retryDelayMs(attempts),
+        );
+        return { state: "pending", reason: "completion_failed", error };
+      }
+    });
   } catch (error) {
     await releaseQuietly(db, jobId, leaseOwner, error, attempts);
     return { state: "pending", reason: "cleanup_failed", error };
