@@ -175,6 +175,91 @@ describe("upload reservation heartbeat hardening", () => {
     await heartbeat.stop();
   });
 
+  it("does not schedule another tick when renew returns false", async () => {
+    let renewCount = 0;
+    const heartbeat = startUploadReservationLeaseHeartbeat(prisma, "unused-job", "owner", {
+      intervalMs: 25,
+      leaseMs: 500,
+      renew: async () => {
+        renewCount += 1;
+        return false;
+      },
+    });
+
+    await vi.waitFor(() => expect(heartbeat.leaseHeld()).toBe(false));
+    const countAtLoss = renewCount;
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(renewCount).toBe(countAtLoss);
+    const stopped = await heartbeat.stop();
+    expect(stopped.leaseHeld).toBe(false);
+  });
+
+  it("does not schedule another tick when renew throws", async () => {
+    let renewCount = 0;
+    const heartbeat = startUploadReservationLeaseHeartbeat(prisma, "unused-job", "owner", {
+      intervalMs: 25,
+      leaseMs: 500,
+      renew: async () => {
+        renewCount += 1;
+        throw new Error("db_down");
+      },
+    });
+
+    await vi.waitFor(() => expect(heartbeat.leaseHeld()).toBe(false));
+    const countAtLoss = renewCount;
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(renewCount).toBe(countAtLoss);
+    expect(await heartbeat.stop()).toEqual({ leaseHeld: false });
+  });
+
+  it("finishes in-flight renew after lease loss without restoring leaseHeld", async () => {
+    let releaseRenew!: () => void;
+    const renewGate = new Promise<void>((resolve) => {
+      releaseRenew = resolve;
+    });
+    let renewCount = 0;
+
+    const heartbeat = startUploadReservationLeaseHeartbeat(prisma, "unused-job", "owner", {
+      intervalMs: 25,
+      leaseMs: 500,
+      renew: async () => {
+        renewCount += 1;
+        await renewGate;
+        return false;
+      },
+    });
+
+    await vi.waitFor(() => expect(renewCount).toBe(1));
+    releaseRenew();
+    await vi.waitFor(() => expect(heartbeat.leaseHeld()).toBe(false));
+    const countAfterFirst = renewCount;
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    expect(renewCount).toBe(countAfterFirst);
+    expect(await heartbeat.stop()).toEqual({ leaseHeld: false });
+  });
+
+  it("simulated long put after lease loss does not trigger further renewals", async () => {
+    let renewCount = 0;
+    const heartbeat = startUploadReservationLeaseHeartbeat(prisma, "unused-job", "owner", {
+      intervalMs: 30,
+      leaseMs: 500,
+      renew: async () => {
+        renewCount += 1;
+        if (renewCount === 1) {
+          return false;
+        }
+        return true;
+      },
+    });
+
+    await vi.waitFor(() => expect(heartbeat.leaseHeld()).toBe(false));
+    const frozen = renewCount;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(renewCount).toBe(frozen);
+    expect(heartbeat.leaseHeld()).toBe(false);
+    await heartbeat.stop();
+  });
+
   it("does not schedule renewals after stop/finalize", async () => {
     let renewCount = 0;
     const heartbeat = startUploadReservationLeaseHeartbeat(prisma, "unused-job", "owner", {

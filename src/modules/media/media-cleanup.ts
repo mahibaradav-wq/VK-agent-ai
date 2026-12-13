@@ -155,18 +155,22 @@ export function startUploadReservationLeaseHeartbeat(
   let inFlight: Promise<void> | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
 
+  const markLeaseLost = () => {
+    leaseHeld = false;
+  };
+
   const runRenew = async () => {
-    if (stopped) {
+    if (stopped || !leaseHeld) {
       return;
     }
     const renewRun = (async () => {
       try {
         const ok = await renew(db, jobId, leaseOwner, leaseMs);
         if (!ok) {
-          leaseHeld = false;
+          markLeaseLost();
         }
       } catch {
-        leaseHeld = false;
+        markLeaseLost();
       }
     })();
     inFlight = renewRun;
@@ -180,12 +184,12 @@ export function startUploadReservationLeaseHeartbeat(
   };
 
   const scheduleTick = () => {
-    if (stopped) {
+    if (stopped || !leaseHeld) {
       return;
     }
     timer = setTimeout(() => {
       void runRenew().finally(() => {
-        if (!stopped) {
+        if (!stopped && leaseHeld) {
           scheduleTick();
         }
       });
