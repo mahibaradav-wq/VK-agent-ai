@@ -175,6 +175,40 @@ describe("media upload with a persisted cleanup reservation", () => {
     else process.env.MEDIA_UPLOAD_RESERVATION_HEARTBEAT = heartbeatEnv;
   });
 
+  it("re-enqueues orphan cleanup when put lands after the upload reservation was already recovered", async () => {
+    const heartbeatEnv = process.env.MEDIA_UPLOAD_RESERVATION_HEARTBEAT;
+    process.env.MEDIA_UPLOAD_RESERVATION_HEARTBEAT = "0";
+    process.env.UPLOAD_RESERVATION_MS = "300";
+    const owner = await registerOwner("late-put-reconcile");
+    const root = await mkdtemp(path.join(os.tmpdir(), "polka-late-put-"));
+    const base = createLocalStorage(root);
+    const storage: StorageDriver = {
+      ...base,
+      put: async (key, bytes, contentType) => {
+        await prisma.mediaCleanupJob.updateMany({
+          where: { workspaceId: owner.workspaceId, storageKey: key },
+          data: { leaseUntil: new Date(Date.now() - 1_000) },
+        });
+        await createMediaService(prisma, storage).processPendingCleanup(owner.workspaceId);
+        await base.put(key, bytes, contentType);
+        return { key, driver: "local" as const };
+      },
+    };
+
+    await expect(createMediaService(prisma, storage).upload(owner.userId, owner.workspaceId, upload)).rejects.toThrow(
+      "media_upload_reservation_lost",
+    );
+    const jobs = await jobsFor(owner.workspaceId);
+    const key = jobs[0]!.storageKey;
+    expect(await access(path.join(root, key)).then(() => true, () => false)).toBe(false);
+    expect(await prisma.mediaAsset.count({ where: { workspaceId: owner.workspaceId } })).toBe(0);
+    expect(jobs.length).toBeGreaterThanOrEqual(1);
+    expect(jobs.every((job) => job.status === "completed" && job.storageDeleted)).toBe(true);
+
+    if (heartbeatEnv === undefined) delete process.env.MEDIA_UPLOAD_RESERVATION_HEARTBEAT;
+    else process.env.MEDIA_UPLOAD_RESERVATION_HEARTBEAT = heartbeatEnv;
+  });
+
   it("deletes the object at the adapter key when storage.put returns a different key", async () => {
     const owner = await registerOwner("put-key-mismatch");
     const root = await mkdtemp(path.join(os.tmpdir(), "polka-media-service-"));

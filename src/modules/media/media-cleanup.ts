@@ -22,6 +22,10 @@ export const MEDIA_CLEANUP_STATUS = {
 
 export const UPLOAD_DRIVER_MISMATCH_ERROR_PREFIX = "upload_reported_driver_mismatch";
 
+export function hasUploadDriverMismatchMarker(lastError: string | null | undefined) {
+  return Boolean(lastError?.startsWith(UPLOAD_DRIVER_MISMATCH_ERROR_PREFIX));
+}
+
 export const CLEANUP_MAX_ATTEMPTS = 20;
 export const CLEANUP_LEASE_MS = 60_000;
 const CLEANUP_S3_DELETE_LEASE_BUFFER_MS = 5_000;
@@ -244,7 +248,8 @@ export type MediaCleanupResult =
         | "storage_key_in_use"
         | "max_attempts_exceeded"
         | "storage_driver_mismatch"
-        | "storage_delete_unavailable";
+        | "storage_delete_unavailable"
+        | "upload_driver_mismatch_tagged";
     }
   | { state: "pending"; reason: string; error?: unknown }
   | { state: "busy" }
@@ -259,6 +264,29 @@ function errorText(error: unknown) {
 
 function retryDelayMs(attempts: number) {
   return Math.min(RETRY_BASE_MS * 2 ** Math.max(0, attempts - 1), RETRY_MAX_MS);
+}
+
+export async function findActiveMediaCleanupJobForStorageKey(
+  db: PrismaClient,
+  workspaceId: string,
+  storageKey: string,
+) {
+  return db.mediaCleanupJob.findFirst({
+    where: {
+      workspaceId,
+      storageKey,
+      status: { in: [MEDIA_CLEANUP_STATUS.pending, MEDIA_CLEANUP_STATUS.processing] },
+    },
+    orderBy: { createdAt: "desc" },
+  });
+}
+
+export async function enqueueOrphanObjectCleanup(db: PrismaClient, input: MediaCleanupInput) {
+  const existing = await findActiveMediaCleanupJobForStorageKey(db, input.workspaceId, input.storageKey);
+  if (existing) {
+    return existing;
+  }
+  return enqueueMediaCleanup(db, input);
 }
 
 export async function enqueueMediaCleanup(db: PrismaClient, input: MediaCleanupInput) {
@@ -320,6 +348,18 @@ export async function releaseMediaCleanup(
 
 export type ResolveDriverMismatchOutcome = "cancelled" | "quarantined" | "deferred";
 
+export async function tagUploadDriverMismatchOnReservation(
+  db: PrismaClient,
+  jobId: string,
+  reason: string,
+) {
+  const baseReason = reason.slice(0, 400);
+  await db.mediaCleanupJob.updateMany({
+    where: { id: jobId, status: MEDIA_CLEANUP_STATUS.processing },
+    data: { lastError: baseReason },
+  });
+}
+
 export async function resolveDriverMismatchUploadReservation(
   db: PrismaClient,
   jobId: string,
@@ -329,10 +369,7 @@ export async function resolveDriverMismatchUploadReservation(
   const now = new Date();
   const baseReason = reason.slice(0, 400);
 
-  await db.mediaCleanupJob.updateMany({
-    where: { id: jobId, leaseOwner: uploadLeaseOwner, status: MEDIA_CLEANUP_STATUS.processing },
-    data: { lastError: baseReason },
-  });
+  await tagUploadDriverMismatchOnReservation(db, jobId, baseReason);
 
   const cancelled = await db.mediaCleanupJob.updateMany({
     where: { id: jobId, leaseOwner: uploadLeaseOwner, status: MEDIA_CLEANUP_STATUS.processing },
@@ -445,7 +482,76 @@ async function unclaimedState(db: PrismaClient, jobId: string): Promise<MediaCle
   return job.status === MEDIA_CLEANUP_STATUS.processing ? { state: "busy" } : { state: "deferred" };
 }
 
-type DbPhase = { outcome: "delete_object" } | { outcome: "cancelled"; reason: "media_in_use" | "media_asset_mismatch" | "storage_key_in_use" } | { outcome: "lease_lost" };
+type DbPhase =
+  | { outcome: "delete_object" }
+  | {
+      outcome: "cancelled";
+      reason: "media_in_use" | "media_asset_mismatch" | "storage_key_in_use" | "upload_driver_mismatch_tagged";
+    }
+  | { outcome: "lease_lost" };
+
+export async function authorizeExternalStorageDelete(
+  db: PrismaClient,
+  jobId: string,
+  leaseOwner: string,
+  storageDriver: string,
+) {
+  const authorized = await db.mediaCleanupJob.updateMany({
+    where: {
+      id: jobId,
+      leaseOwner,
+      status: MEDIA_CLEANUP_STATUS.processing,
+      storageDriver,
+      OR: [
+        { lastError: null },
+        { NOT: { lastError: { startsWith: UPLOAD_DRIVER_MISMATCH_ERROR_PREFIX } } },
+      ],
+    },
+    data: { processingAt: new Date() },
+  });
+  return authorized.count === 1;
+}
+
+export async function reconcileLateUploadObject(
+  db: PrismaClient,
+  params: {
+    workspaceId: string;
+    reservationJobId: string;
+    uploadLeaseOwner: string;
+    expectedReservationKey: string;
+    objectKey: string;
+    reportedDriver: string;
+    configuredDriver: string;
+  },
+) {
+  if (params.reportedDriver !== params.configuredDriver) {
+    const reason = `${UPLOAD_DRIVER_MISMATCH_ERROR_PREFIX}:reported=${params.reportedDriver}:key=${params.objectKey}:configured=${params.configuredDriver}:late_after_lease_lost`;
+    await tagUploadDriverMismatchOnReservation(db, params.reservationJobId, reason);
+    const outcome = await resolveDriverMismatchUploadReservation(
+      db,
+      params.reservationJobId,
+      params.uploadLeaseOwner,
+      reason,
+    );
+    return { kind: "driver_mismatch" as const, outcome };
+  }
+
+  const reservation = await db.mediaCleanupJob.findUnique({ where: { id: params.reservationJobId } });
+  if (
+    reservation &&
+    reservation.status === MEDIA_CLEANUP_STATUS.processing &&
+    reservation.leaseOwner === params.uploadLeaseOwner
+  ) {
+    return { kind: "reservation_still_held" as const };
+  }
+
+  const job = await enqueueOrphanObjectCleanup(db, {
+    workspaceId: params.workspaceId,
+    storageKey: params.objectKey,
+    storageDriver: params.configuredDriver,
+  });
+  return { kind: "enqueued" as const, jobId: job.id };
+}
 
 export async function processMediaCleanup(
   db: PrismaClient,
@@ -496,6 +602,15 @@ export async function processMediaCleanup(
         FOR UPDATE`;
       if (owned.length !== 1) return { outcome: "lease_lost" };
 
+      const lockedJob = await tx.mediaCleanupJob.findUnique({
+        where: { id: job.id },
+        select: { lastError: true },
+      });
+      if (hasUploadDriverMismatchMarker(lockedJob?.lastError)) {
+        await quarantineProcessingJob(tx, job.id, leaseOwner, lockedJob!.lastError!);
+        return { outcome: "cancelled", reason: "upload_driver_mismatch_tagged" };
+      }
+
       // A job without mediaAssetId is for an orphaned object only (failed upload); if a row now
       // owns that key it is a live library file and must not be removed.
       const byKey = await tx.mediaAsset.findUnique({ where: { storageKey: job.storageKey }, select: { id: true } });
@@ -532,7 +647,42 @@ export async function processMediaCleanup(
       return { state: "lease_lost" };
     }
 
+    if (!(await authorizeExternalStorageDelete(db, job.id, leaseOwner, storage.driver))) {
+      await sweepDriverMismatchQuarantineCandidates(db);
+      const refreshed = await db.mediaCleanupJob.findUnique({
+        where: { id: job.id },
+        select: { status: true, lastError: true },
+      });
+      if (refreshed?.status === MEDIA_CLEANUP_STATUS.manual_review) {
+        return { state: "already_done", status: "manual_review" };
+      }
+      if (hasUploadDriverMismatchMarker(refreshed?.lastError)) {
+        const quarantined = await db.mediaCleanupJob.updateMany({
+          where: {
+            id: job.id,
+            leaseOwner,
+            status: MEDIA_CLEANUP_STATUS.processing,
+            lastError: { startsWith: UPLOAD_DRIVER_MISMATCH_ERROR_PREFIX },
+          },
+          data: {
+            status: MEDIA_CLEANUP_STATUS.manual_review,
+            leaseOwner: null,
+            processingAt: null,
+            leaseUntil: null,
+            storageDeleted: false,
+          },
+        });
+        if (quarantined.count === 1) {
+          return { state: "cancelled", reason: "upload_driver_mismatch_tagged" };
+        }
+      }
+      return { state: "lease_lost" };
+    }
+
     try {
+      if (!(await authorizeExternalStorageDelete(db, job.id, leaseOwner, storage.driver))) {
+        return { state: "lease_lost" };
+      }
       await storage.delete(job.storageKey);
     } catch (error) {
       await releaseQuietly(db, job.id, leaseOwner, `storage_delete_failed:${errorText(error)}`, attempts);
@@ -587,6 +737,25 @@ async function cancelJob(tx: Prisma.TransactionClient, jobId: string, leaseOwner
       processingAt: null,
       leaseUntil: null,
       lastError: reason,
+    },
+  });
+}
+
+async function quarantineProcessingJob(
+  tx: Prisma.TransactionClient,
+  jobId: string,
+  leaseOwner: string,
+  reason: string,
+) {
+  await tx.mediaCleanupJob.updateMany({
+    where: { id: jobId, leaseOwner, status: MEDIA_CLEANUP_STATUS.processing },
+    data: {
+      status: MEDIA_CLEANUP_STATUS.manual_review,
+      leaseOwner: null,
+      processingAt: null,
+      leaseUntil: null,
+      lastError: reason.slice(0, 500),
+      storageDeleted: false,
     },
   });
 }

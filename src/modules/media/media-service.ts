@@ -11,6 +11,7 @@ import {
   MEDIA_CLEANUP_STATUS,
   processMediaCleanup,
   processPendingMediaCleanupJobs,
+  reconcileLateUploadObject,
   releaseMediaCleanup,
   reserveMediaCleanup,
   resolveDriverMismatchUploadReservation,
@@ -115,10 +116,6 @@ export function createMediaService(db: PrismaClient, storage: StorageDriver) {
       });
       try {
         const stored = await storage.put(key, input.bytes, validated.mimeType);
-        const afterPutLease = await heartbeat.stop();
-        if (!afterPutLease.leaseHeld) {
-          throw new Error("media_upload_reservation_lost");
-        }
         objectKey = stored.key;
         reportedStorageDriver = stored.driver;
         const reportedDriverMismatch = stored.driver !== storage.driver;
@@ -157,6 +154,34 @@ export function createMediaService(db: PrismaClient, storage: StorageDriver) {
           }
           throw mismatchError;
         }
+
+        const afterPutLease = await heartbeat.stop();
+        const reservationAfterPut = await db.mediaCleanupJob.findUnique({
+          where: { id: reservation.id },
+          select: { status: true, leaseOwner: true },
+        });
+        const uploadStillOwnsReservation =
+          reservationAfterPut?.status === MEDIA_CLEANUP_STATUS.processing &&
+          reservationAfterPut.leaseOwner === leaseOwner;
+        if (!afterPutLease.leaseHeld || !uploadStillOwnsReservation) {
+          if (objectKey !== key) {
+            await alignUploadCleanupStorageKey(db, reservation.id, key, objectKey, workspaceId);
+          }
+          const reconciliation = await reconcileLateUploadObject(db, {
+            workspaceId,
+            reservationJobId: reservation.id,
+            uploadLeaseOwner: leaseOwner,
+            expectedReservationKey: key,
+            objectKey,
+            reportedDriver: stored.driver,
+            configuredDriver: storage.driver,
+          });
+          if (reconciliation.kind === "enqueued") {
+            await processMediaCleanup(db, storage, reconciliation.jobId);
+          }
+          throw new Error("media_upload_reservation_lost");
+        }
+
         return await db.$transaction(async (tx) => {
           const released = await tx.mediaCleanupJob.deleteMany({
             where: { id: reservation.id, leaseOwner, status: MEDIA_CLEANUP_STATUS.processing },
