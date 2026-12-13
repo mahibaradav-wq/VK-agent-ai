@@ -1,18 +1,22 @@
 # Direct `@smithy/node-http-handler` dependency fix — QA report
 
 **Repository:** `mahibaradav-wq/VK-agent-ai`  
-**Branch:** `fix/direct-smithy-http-handler-dependency` (created from `qa/project-specific-watch-brand-20261205`)  
-**Related PR:** #78 (source branch not modified)
+**Pull request:** [#79](https://github.com/mahibaradav-wq/VK-agent-ai/pull/79) (Draft — not merged)  
+**Base → head:** `qa/project-specific-watch-brand-20261205` ← `fix/direct-smithy-http-handler-dependency`  
+**Unrelated:** PR **#78** was not modified.
 
 ## Git state
 
 | | SHA / note |
 |---|------------|
 | Base (branch point) | `43f0e055b97dea84b0bdffa99185187cddda9847` |
-| HEAD after work | `43f0e055b97dea84b0bdffa99185187cddda9847` (no commit per task constraints) |
-| Working tree | Uncommitted changes in `package.json`, `package-lock.json` only |
+| Fix commit | `33651f457b34f0749be7ca8492c4b501780882dc` — `fix: declare smithy node http handler dependency` |
+| Branch | `fix/direct-smithy-http-handler-dependency` published on `origin` |
+| Working tree after fix commit + push | Clean (no uncommitted dependency changes) |
 
-## Changed files
+Subsequent documentation-only commits on the same branch should update this report without changing `package.json` or `package-lock.json`.
+
+## Changed files (fix commit)
 
 - `package.json` — `"@smithy/node-http-handler": "^4.12.1"` in `dependencies`
 - `package-lock.json` — updated via `npm install` / `npm ci` (not hand-edited)
@@ -29,6 +33,8 @@ No changes to `src/**` or S3 driver code.
 **Rationale:** `src/server/storage/s3-storage.ts` imports `NodeHttpHandler` from `@smithy/node-http-handler`; declaring it as a direct dependency avoids relying on transitive hoisting alone.
 
 ## Verification commands and results
+
+Verification below was run on branch `fix/direct-smithy-http-handler-dependency` before the fix commit; results apply to the dependency change in `33651f457b34f0749be7ca8492c4b501780882dc`.
 
 | Step | Command | Exit |
 |------|---------|------|
@@ -49,13 +55,18 @@ No changes to `src/**` or S3 driver code.
 | Test files | 78 passed |
 | Tests | **504 passed**, 0 failed, 0 skipped |
 
+### CI (GitHub)
+
+After push of `33651f457b34f0749be7ca8492c4b501780882dc`:
+
+| Check | Result |
+|-------|--------|
+| CI / Test | success |
+| VPS readiness / Readiness checks | success |
+
 ## Limitations and notes
 
-- **No commit, push, merge, or PR** created in this task — changes exist only on branch `fix/direct-smithy-http-handler-dependency`.
+- PR **#79** remains **Draft**; no merge, deploy, or SSH was performed for this fix.
 - PR **#78** and its description were not edited.
-- `npm audit` still reports 8 known advisories on the tree (pre-existing; not in scope).
-- Resolved patch **4.14.2** is within `^4.12.1`; lockfile pins transitive versions updated by `npm install`.
-
-## Suggested next step (user)
-
-Commit and push `fix/direct-smithy-http-handler-dependency`, then open a small PR targeting `qa/project-specific-watch-brand-20261205` or `main` per release process.
+- `npm audit` still reports **8** known advisories on the dependency tree (pre-existing; out of scope for this Smithy direct-dependency change).
+- Resolved patch **4.14.2** is within `^4.12.1`; lockfile transitive versions were updated by `npm install`.
