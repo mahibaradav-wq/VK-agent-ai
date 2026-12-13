@@ -170,6 +170,127 @@ describe("media upload with a persisted cleanup reservation", () => {
     expect(jobs.every((job) => job.status === "completed" && job.storageDeleted)).toBe(true);
   });
 
+  it("deletes the object at the adapter key when storage.put returns a different key", async () => {
+    const owner = await registerOwner("put-key-mismatch");
+    const root = await mkdtemp(path.join(os.tmpdir(), "polka-media-service-"));
+    const base = createLocalStorage(root);
+    const actualKey = `${owner.workspaceId}/adapter-written`;
+    const storage: StorageDriver = {
+      ...base,
+      put: async (_key, bytes, contentType) => {
+        await base.put(actualKey, bytes, contentType);
+        return { key: actualKey, driver: "local" as const };
+      },
+    };
+    const exists = (key: string) => access(path.join(root, key)).then(() => true, () => false);
+
+    await expect(
+      createMediaService(prisma, storage).upload(owner.userId, owner.workspaceId, upload),
+    ).rejects.toThrow(`storage_put_mismatch:local:${actualKey}`);
+
+    expect(await exists(actualKey)).toBe(false);
+    expect(await prisma.mediaAsset.count({ where: { workspaceId: owner.workspaceId } })).toBe(0);
+    const [job] = await jobsFor(owner.workspaceId);
+    expect(job).toMatchObject({ storageKey: actualKey, status: "completed", storageDeleted: true });
+    expect(
+      await prisma.auditLog.count({
+        where: { action: "MEDIA_COMPENSATION_PENDING", entityId: actualKey, actorId: owner.userId },
+      }),
+    ).toBe(0);
+  });
+
+  it("does not mark cleanup completed while the mismatched object still exists", async () => {
+    const owner = await registerOwner("mismatch-delete-fails");
+    const root = await mkdtemp(path.join(os.tmpdir(), "polka-media-service-"));
+    const base = createLocalStorage(root);
+    const actualKey = `${owner.workspaceId}/adapter-stuck`;
+    let deleteFails = true;
+    const storage: StorageDriver = {
+      ...base,
+      put: async (_key, bytes, contentType) => {
+        await base.put(actualKey, bytes, contentType);
+        return { key: actualKey, driver: "local" as const };
+      },
+      delete: async (key) => {
+        if (deleteFails && key === actualKey) throw new Error("storage_delete_failed");
+        await base.delete!(key);
+      },
+    };
+    const exists = () => access(path.join(root, actualKey)).then(() => true, () => false);
+
+    await expect(
+      createMediaService(prisma, storage).upload(owner.userId, owner.workspaceId, upload),
+    ).rejects.toThrow(`storage_put_mismatch:local:${actualKey}`);
+    expect(await exists()).toBe(true);
+    const [job] = await jobsFor(owner.workspaceId);
+    expect(job).toMatchObject({ storageKey: actualKey, status: "pending", storageDeleted: false });
+    expect(job!.lastError).toMatch(/storage_delete_failed/);
+
+    deleteFails = false;
+    await prisma.mediaCleanupJob.update({ where: { id: job!.id }, data: { leaseUntil: new Date(Date.now() - 1_000) } });
+    await createMediaService(prisma, storage).processPendingCleanup(owner.workspaceId);
+    expect(await exists()).toBe(false);
+    expect(await prisma.mediaCleanupJob.findUniqueOrThrow({ where: { id: job!.id } })).toMatchObject({
+      status: "completed",
+      storageDeleted: true,
+    });
+  });
+
+  it("does not delete another MediaAsset when the adapter returns an in-use storage key", async () => {
+    const owner = await registerOwner("mismatch-foreign-asset");
+    const root = await mkdtemp(path.join(os.tmpdir(), "polka-media-service-"));
+    const base = createLocalStorage(root);
+    const collidingKey = `${owner.workspaceId}/existing-library`;
+    await base.put(collidingKey, png, "image/png");
+    const existing = await prisma.mediaAsset.create({
+      data: {
+        workspaceId: owner.workspaceId,
+        uploadedById: owner.userId,
+        originalName: "existing.png",
+        mimeType: "image/png",
+        sizeBytes: png.byteLength,
+        storageKey: collidingKey,
+        storageDriver: base.driver,
+      },
+    });
+    const storage: StorageDriver = {
+      ...base,
+      put: async (_key, bytes, contentType) => {
+        await base.put(collidingKey, bytes, contentType);
+        return { key: collidingKey, driver: "local" as const };
+      },
+    };
+
+    await expect(
+      createMediaService(prisma, storage).upload(owner.userId, owner.workspaceId, upload),
+    ).rejects.toThrow(`storage_put_mismatch:local:${collidingKey}`);
+
+    expect(await access(path.join(root, collidingKey)).then(() => true, () => false)).toBe(true);
+    expect(await prisma.mediaAsset.findUnique({ where: { id: existing.id } })).not.toBeNull();
+    const jobs = await jobsFor(owner.workspaceId);
+    expect(jobs).toHaveLength(1);
+    expect(jobs[0]).toMatchObject({ status: "cancelled", storageDeleted: false, lastError: "storage_key_in_use" });
+  });
+
+  it("surfaces the upload mismatch error even when compensation cleanup enqueue fails", async () => {
+    const owner = await registerOwner("mismatch-error-primary");
+    const root = await mkdtemp(path.join(os.tmpdir(), "polka-media-service-"));
+    const base = createLocalStorage(root);
+    const outsiderKey = `other-workspace/${Math.random().toString(16).slice(2)}`;
+    const storage: StorageDriver = {
+      ...base,
+      put: async (_key, bytes, contentType) => {
+        await base.put(outsiderKey, bytes, contentType);
+        return { key: outsiderKey, driver: "local" as const };
+      },
+    };
+
+    await expect(
+      createMediaService(prisma, storage).upload(owner.userId, owner.workspaceId, upload),
+    ).rejects.toThrow(`storage_put_mismatch:local:${outsiderKey}`);
+    expect(await access(path.join(root, outsiderKey)).then(() => true, () => false)).toBe(true);
+  });
+
   it("keeps the reservation recoverable when even releasing it fails", async () => {
     const owner = await registerOwner("release-fails");
     const { storage, put, exists } = await trackedStorage();

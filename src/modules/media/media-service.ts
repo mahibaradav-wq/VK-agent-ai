@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 
 import { AccessError, assertWorkspaceBound } from "@/modules/access/permissions";
 import { createAccessService } from "@/modules/access/access-service";
@@ -14,6 +14,35 @@ import {
   releaseMediaCleanup,
   reserveMediaCleanup,
 } from "@/modules/media/media-cleanup";
+
+function storageKeyBelongsToWorkspace(workspaceId: string, storageKey: string) {
+  return storageKey === workspaceId || storageKey.startsWith(`${workspaceId}/`);
+}
+
+async function alignUploadCleanupStorageKey(
+  db: PrismaClient,
+  jobId: string,
+  expectedKey: string,
+  objectKey: string,
+  workspaceId: string,
+  leaseOwner?: string,
+) {
+  if (expectedKey === objectKey || !storageKeyBelongsToWorkspace(workspaceId, objectKey)) {
+    return false;
+  }
+  const where: Prisma.MediaCleanupJobWhereInput = {
+    id: jobId,
+    storageKey: expectedKey,
+    ...(leaseOwner
+      ? { leaseOwner, status: MEDIA_CLEANUP_STATUS.processing }
+      : {}),
+  };
+  const updated = await db.mediaCleanupJob.updateMany({
+    where,
+    data: { storageKey: objectKey },
+  });
+  return updated.count === 1;
+}
 
 export function createMediaService(db: PrismaClient, storage: StorageDriver) {
   const access = createAccessService(db);
@@ -78,6 +107,7 @@ export function createMediaService(db: PrismaClient, storage: StorageDriver) {
         const stored = await storage.put(key, input.bytes, validated.mimeType);
         objectKey = stored.key;
         if (stored.key !== key || stored.driver !== storage.driver) {
+          await alignUploadCleanupStorageKey(db, reservation.id, key, objectKey, workspaceId, leaseOwner);
           throw new Error(`storage_put_mismatch:${stored.driver}:${stored.key}`);
         }
         return await db.$transaction(async (tx) => {
@@ -111,6 +141,9 @@ export function createMediaService(db: PrismaClient, storage: StorageDriver) {
         });
       } catch (error) {
         await releaseMediaCleanup(db, reservation.id, leaseOwner, error).catch(() => false);
+        if (objectKey !== key) {
+          await alignUploadCleanupStorageKey(db, reservation.id, key, objectKey, workspaceId);
+        }
         let cleanupJobId = reservation.id;
         let cleanup = await processMediaCleanup(db, storage, cleanupJobId);
         if (cleanup.state === "already_done" || cleanup.state === "not_found") {
