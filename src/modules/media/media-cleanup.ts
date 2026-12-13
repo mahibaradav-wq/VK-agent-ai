@@ -50,18 +50,46 @@ export async function renewMediaCleanupProcessingLease(
 // the job over after this, so it must exceed the slowest realistic storage.put.
 export const UPLOAD_RESERVATION_MS = 15 * 60_000;
 export const UPLOAD_RESERVATION_HEARTBEAT_MS = 60_000;
+/** Upper bound for renew headroom on long production leases. */
+export const UPLOAD_RESERVATION_LEASE_HEADROOM_MS = 5_000;
+
+export function uploadReservationLeaseHeadroomMs(leaseMs: number) {
+  const proportional = Math.floor(leaseMs / 4);
+  return Math.min(UPLOAD_RESERVATION_LEASE_HEADROOM_MS, Math.max(proportional, 50));
+}
 
 export function configuredUploadReservationLeaseMs() {
   const parsed = Number(process.env.UPLOAD_RESERVATION_MS);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : UPLOAD_RESERVATION_MS;
 }
 
-export function configuredUploadReservationHeartbeatMs() {
+export function clampUploadReservationHeartbeatIntervalMs(leaseMs: number, requestedMs: number) {
+  if (requestedMs <= 0) {
+    return 0;
+  }
+  const headroom = uploadReservationLeaseHeadroomMs(leaseMs);
+  const maxInterval = leaseMs - headroom;
+  if (maxInterval <= 0) {
+    throw new Error(
+      `UPLOAD_RESERVATION_MS (${leaseMs}) is too short for upload reservation heartbeat (need > ${headroom}ms headroom)`,
+    );
+  }
+  if (requestedMs >= maxInterval) {
+    const fallback = Math.min(UPLOAD_RESERVATION_HEARTBEAT_MS, Math.floor(maxInterval / 2));
+    return Math.max(1, fallback);
+  }
+  return requestedMs;
+}
+
+/** Resolved heartbeat interval for a lease window; 0 only when MEDIA_UPLOAD_RESERVATION_HEARTBEAT=0. */
+export function configuredUploadReservationHeartbeatMs(leaseMs: number = configuredUploadReservationLeaseMs()) {
   if (process.env.MEDIA_UPLOAD_RESERVATION_HEARTBEAT === "0") {
     return 0;
   }
   const parsed = Number(process.env.UPLOAD_RESERVATION_HEARTBEAT_MS);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : UPLOAD_RESERVATION_HEARTBEAT_MS;
+  const requested =
+    Number.isFinite(parsed) && parsed > 0 ? parsed : UPLOAD_RESERVATION_HEARTBEAT_MS;
+  return clampUploadReservationHeartbeatIntervalMs(leaseMs, requested);
 }
 
 export async function renewUploadReservationLease(
@@ -85,40 +113,110 @@ export async function renewUploadReservationLease(
 
 export type UploadReservationHeartbeat = {
   leaseHeld: () => boolean;
-  stop: () => void;
+  stop: () => Promise<{ leaseHeld: boolean }>;
+};
+
+export type UploadReservationHeartbeatOptions = {
+  intervalMs?: number;
+  leaseMs?: number;
+  renew?: (
+    db: PrismaClient,
+    jobId: string,
+    leaseOwner: string,
+    leaseMs: number,
+  ) => Promise<boolean>;
 };
 
 export function startUploadReservationLeaseHeartbeat(
   db: PrismaClient,
   jobId: string,
   leaseOwner: string,
-  options: { intervalMs?: number; leaseMs?: number } = {},
+  options: UploadReservationHeartbeatOptions = {},
 ): UploadReservationHeartbeat {
-  const intervalMs = options.intervalMs ?? configuredUploadReservationHeartbeatMs();
   const leaseMs = options.leaseMs ?? configuredUploadReservationLeaseMs();
+  const requestedInterval = options.intervalMs ?? configuredUploadReservationHeartbeatMs(leaseMs);
+  const intervalMs =
+    requestedInterval > 0 ? clampUploadReservationHeartbeatIntervalMs(leaseMs, requestedInterval) : 0;
+  const renew = options.renew ?? renewUploadReservationLease;
+
+  const disabledHeartbeat: UploadReservationHeartbeat = {
+    leaseHeld: () => true,
+    stop: async () => ({ leaseHeld: true }),
+  };
+
   if (intervalMs <= 0) {
-    return { leaseHeld: () => true, stop: () => undefined };
+    return disabledHeartbeat;
   }
 
   let stopped = false;
+  let stopCompleted = false;
   let leaseHeld = true;
+  let finalLeaseHeld = true;
+  let inFlight: Promise<void> | null = null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
 
-  const timer = setInterval(() => {
-    if (stopped) return;
-    void renewUploadReservationLease(db, jobId, leaseOwner, leaseMs).then((ok) => {
-      if (!ok) leaseHeld = false;
-    });
-  }, intervalMs);
-  if (typeof timer === "object" && timer !== null && "unref" in timer) {
-    (timer as NodeJS.Timeout).unref();
-  }
+  const runRenew = async () => {
+    if (stopped) {
+      return;
+    }
+    const renewRun = (async () => {
+      try {
+        const ok = await renew(db, jobId, leaseOwner, leaseMs);
+        if (!ok) {
+          leaseHeld = false;
+        }
+      } catch {
+        leaseHeld = false;
+      }
+    })();
+    inFlight = renewRun;
+    try {
+      await renewRun;
+    } finally {
+      if (inFlight === renewRun) {
+        inFlight = null;
+      }
+    }
+  };
+
+  const scheduleTick = () => {
+    if (stopped) {
+      return;
+    }
+    timer = setTimeout(() => {
+      void runRenew().finally(() => {
+        if (!stopped) {
+          scheduleTick();
+        }
+      });
+    }, intervalMs);
+    if (timer && typeof timer === "object" && "unref" in timer) {
+      (timer as NodeJS.Timeout).unref();
+    }
+  };
+
+  scheduleTick();
+
+  const stop = async (): Promise<{ leaseHeld: boolean }> => {
+    if (stopCompleted) {
+      return { leaseHeld: finalLeaseHeld };
+    }
+    stopped = true;
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    if (inFlight) {
+      await inFlight.catch(() => undefined);
+    }
+    finalLeaseHeld = leaseHeld;
+    stopCompleted = true;
+    return { leaseHeld: finalLeaseHeld };
+  };
 
   return {
     leaseHeld: () => leaseHeld,
-    stop: () => {
-      stopped = true;
-      clearInterval(timer);
-    },
+    stop,
   };
 }
 const RETRY_BASE_MS = 30_000;
