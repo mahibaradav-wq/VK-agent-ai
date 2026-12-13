@@ -7,6 +7,7 @@ import { lockWorkspaceMetric, reserveUsage, USAGE_METRICS } from "@/modules/bill
 import { invalidateApprovals } from "@/modules/collaboration/approval";
 import { parsePlatforms } from "@/modules/posts/platforms";
 import { serializeVariants, type PlatformVariants } from "@/modules/posts/variants";
+import { lockMediaAssetsForMutation } from "@/modules/media/media-cleanup";
 
 const postInclude = {
   versions: { orderBy: { number: "desc" as const } },
@@ -147,27 +148,40 @@ export function createPostService(db: PrismaClient) {
     async clearUnscheduledStudioCards(userId: string, workspaceId: string, projectId: string, exceptPostId?: string) {
       await access.requirePermission(userId, workspaceId, "post.update");
       await loadBoundProject(workspaceId, projectId);
-      const where = this.studioCardWhere(workspaceId, projectId, exceptPostId);
-      const leftover = await db.post.findMany({ where, select: { id: true } });
-      if (leftover.length === 0) {
-        return 0;
-      }
+      let cancelledIds: string[] = [];
       await db.$transaction(async (tx) => {
-        await tx.post.updateMany({
-          where: { id: { in: leftover.map((item) => item.id) } },
-          data: { status: "cancelled" },
+        const candidateIds = await tx.post.findMany({
+          where: this.studioCardWhere(workspaceId, projectId, exceptPostId),
+          select: { id: true },
         });
-        await tx.auditLog.create({
-          data: {
-            action: "CLEAR_STUDIO_CARDS",
-            entityType: "project",
-            entityId: projectId,
-            actorId: userId,
-            details: leftover.map((item) => item.id).join(","),
-          },
-        });
+        if (candidateIds.length === 0) return;
+
+        const changed: string[] = [];
+        for (const candidate of candidateIds) {
+          // `id` goes after the spread: studioCardWhere(..., exceptPostId) sets its own `id` filter.
+          const updated = await tx.post.updateMany({
+            where: { ...this.studioCardWhere(workspaceId, projectId), id: candidate.id },
+            data: { status: "cancelled" },
+          });
+          if (updated.count === 1) {
+            changed.push(candidate.id);
+          }
+        }
+        cancelledIds = changed;
+
+        if (cancelledIds.length > 0) {
+          await tx.auditLog.create({
+            data: {
+              action: "CLEAR_STUDIO_CARDS",
+              entityType: "project",
+              entityId: projectId,
+              actorId: userId,
+              details: cancelledIds.join(","),
+            },
+          });
+        }
       });
-      return leftover.length;
+      return cancelledIds.length;
     },
 
     async collapseStudioPile(userId: string, workspaceId: string, projectId?: string) {
@@ -271,6 +285,7 @@ export function createPostService(db: PrismaClient) {
         platforms: string[];
         mediaIds: string[];
         variants?: PlatformVariants;
+        supplementalAudits?: Array<{ action: string; details: string }>;
       },
     ) {
       await access.requirePermission(userId, workspaceId, "post.update");
@@ -318,6 +333,7 @@ export function createPostService(db: PrismaClient) {
 
       const nextNumber = (post.versions[0]?.number ?? 0) + 1;
       const updated = await db.$transaction(async (tx) => {
+        await lockMediaAssetsForMutation(tx, workspaceId, requestedMediaIds);
         if (active) {
           await tx.postVersion.update({
             where: { id: active.id },
@@ -404,6 +420,18 @@ export function createPostService(db: PrismaClient) {
             details: `v${nextNumber}`,
           },
         });
+
+        for (const entry of input.supplementalAudits ?? []) {
+          await tx.auditLog.create({
+            data: {
+              action: entry.action,
+              entityType: "post",
+              entityId: post.id,
+              actorId: userId,
+              details: entry.details,
+            },
+          });
+        }
 
         return version;
       });

@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useEffect, useState } from "react";
+import { useActionState, useEffect, useRef, useState } from "react";
 
 import { PostPreview } from "@/components/app/post-preview";
 import { Button } from "@/components/ui/button";
@@ -67,6 +67,7 @@ export function StudioWorkingCard({
   const [publishState, publishAction, publishPending] = useActionState(publishNowPost, publishIdle);
   const [draftState, draftAction, draftPending] = useActionState(savePostDraft, draftIdle);
   const [reviseState, reviseAction, revisePending] = useActionState(reviseStudioCard, reviseIdle);
+  const reviseSubmitGuard = useRef(false);
   const [copies, setCopies] = useState(() => copiesFromCard(card));
   const [platforms, setPlatforms] = useState(card.platforms.length ? card.platforms : ["telegram", "vk"]);
 
@@ -124,6 +125,12 @@ export function StudioWorkingCard({
       </>
     );
   }
+
+  useEffect(() => {
+    if (!revisePending) {
+      reviseSubmitGuard.current = false;
+    }
+  }, [revisePending]);
 
   return (
     <Card className="grid gap-4">
@@ -215,7 +222,17 @@ export function StudioWorkingCard({
       ) : null}
 
       {canEdit && !inFlight ? (
-        <form action={reviseAction} className="grid gap-3 rounded-2xl bg-sand-50 p-4 ring-1 ring-ink/10">
+        <form
+          action={reviseAction}
+          className="grid gap-3 rounded-2xl bg-sand-50 p-4 ring-1 ring-ink/10"
+          onSubmit={(event) => {
+            if (reviseSubmitGuard.current) {
+              event.preventDefault();
+              return;
+            }
+            reviseSubmitGuard.current = true;
+          }}
+        >
           {draftFields()}
           <label className="grid gap-2 text-sm font-medium text-ink">
             Комментарий к правке

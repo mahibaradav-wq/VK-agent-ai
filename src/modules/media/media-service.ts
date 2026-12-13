@@ -6,11 +6,23 @@ import { AccessError, assertWorkspaceBound } from "@/modules/access/permissions"
 import { createAccessService } from "@/modules/access/access-service";
 import { validateMediaFile } from "@/modules/media/file-validation";
 import type { StorageDriver } from "@/server/storage/types";
+import {
+  enqueueMediaCleanup,
+  MEDIA_CLEANUP_STATUS,
+  processMediaCleanup,
+  processPendingMediaCleanupJobs,
+  releaseMediaCleanup,
+  reserveMediaCleanup,
+} from "@/modules/media/media-cleanup";
 
 export function createMediaService(db: PrismaClient, storage: StorageDriver) {
   const access = createAccessService(db);
 
   return {
+    async processPendingCleanup(workspaceId?: string) {
+      return processPendingMediaCleanupJobs(db, storage, workspaceId);
+    },
+
     storageStatus() {
       return {
         ready: storage.ready,
@@ -53,29 +65,80 @@ export function createMediaService(db: PrismaClient, storage: StorageDriver) {
 
       const validated = validateMediaFile(input);
       const key = `${workspaceId}/${randomUUID()}`;
-      const stored = await storage.put(key, input.bytes, validated.mimeType);
+      const leaseOwner = randomUUID();
+      const reservation = await reserveMediaCleanup(db, {
+        workspaceId,
+        storageKey: key,
+        storageDriver: storage.driver,
+        leaseOwner,
+      });
 
-      const media = await db.mediaAsset.create({
-        data: {
-          workspaceId,
-          uploadedById: userId,
-          originalName: input.filename.trim() || "file",
-          mimeType: validated.mimeType,
-          sizeBytes: validated.sizeBytes,
-          storageKey: stored.key,
-          storageDriver: stored.driver,
-        },
-      });
-      await db.auditLog.create({
-        data: {
-          action: "UPLOAD_MEDIA",
-          entityType: "media",
-          entityId: media.id,
-          actorId: userId,
-          details: `${validated.mimeType}:${validated.sizeBytes}`,
-        },
-      });
-      return media;
+      let objectKey = key;
+      try {
+        const stored = await storage.put(key, input.bytes, validated.mimeType);
+        objectKey = stored.key;
+        if (stored.key !== key || stored.driver !== storage.driver) {
+          throw new Error(`storage_put_mismatch:${stored.driver}:${stored.key}`);
+        }
+        return await db.$transaction(async (tx) => {
+          const released = await tx.mediaCleanupJob.deleteMany({
+            where: { id: reservation.id, leaseOwner, status: MEDIA_CLEANUP_STATUS.processing },
+          });
+          if (released.count !== 1) {
+            throw new Error("media_upload_reservation_lost");
+          }
+          const media = await tx.mediaAsset.create({
+            data: {
+              workspaceId,
+              uploadedById: userId,
+              originalName: input.filename.trim() || "file",
+              mimeType: validated.mimeType,
+              sizeBytes: validated.sizeBytes,
+              storageKey: key,
+              storageDriver: storage.driver,
+            },
+          });
+          await tx.auditLog.create({
+            data: {
+              action: "UPLOAD_MEDIA",
+              entityType: "media",
+              entityId: media.id,
+              actorId: userId,
+              details: `${validated.mimeType}:${validated.sizeBytes}`,
+            },
+          });
+          return media;
+        });
+      } catch (error) {
+        await releaseMediaCleanup(db, reservation.id, leaseOwner, error).catch(() => false);
+        let cleanupJobId = reservation.id;
+        let cleanup = await processMediaCleanup(db, storage, cleanupJobId);
+        if (cleanup.state === "already_done" || cleanup.state === "not_found") {
+          // Recovery closed the reservation while put was still running, so the object may have
+          // landed after that delete. A row that owns the key makes this job cancel, not delete.
+          const retry = await enqueueMediaCleanup(db, {
+            workspaceId,
+            storageKey: objectKey,
+            storageDriver: storage.driver,
+          }).catch(() => null);
+          if (retry) {
+            cleanupJobId = retry.id;
+            cleanup = await processMediaCleanup(db, storage, retry.id);
+          }
+        }
+        if (cleanup.state !== "completed") {
+          await db.auditLog.create({
+            data: {
+              action: "MEDIA_COMPENSATION_PENDING",
+              entityType: "media",
+              entityId: objectKey,
+              actorId: userId,
+              details: `upload_failed:job:${cleanupJobId}:${objectKey}:${cleanup.state}`,
+            },
+          }).catch(() => undefined);
+        }
+        throw error;
+      }
     },
   };
 }

@@ -1,0 +1,368 @@
+import { randomUUID } from "node:crypto";
+
+import type { Prisma, PrismaClient } from "@prisma/client";
+
+import type { StorageDriver } from "@/server/storage/types";
+import { AccessError } from "@/modules/access/permissions";
+import { S3_DELETE_REQUEST_TIMEOUT_MS } from "@/server/storage/s3-storage";
+
+// Status transitions (stored as TEXT, see migration 20261207120000_add_media_cleanup_job):
+//   pending    -> processing                       (claim; only when leaseUntil is unset or due)
+//   processing -> processing                       (reclaim after the lease expired)
+//   processing -> completed | cancelled | pending  (only by the current leaseOwner)
+// completed and cancelled are terminal.
+export const MEDIA_CLEANUP_STATUS = {
+  pending: "pending",
+  processing: "processing",
+  completed: "completed",
+  cancelled: "cancelled",
+} as const;
+
+export const CLEANUP_MAX_ATTEMPTS = 20;
+export const CLEANUP_LEASE_MS = 60_000;
+const CLEANUP_S3_DELETE_LEASE_BUFFER_MS = 5_000;
+
+/** Lease extension while storage.delete runs (must cover S3 HTTP requestTimeout). */
+export function cleanupExternalDeleteLeaseMs(storage: StorageDriver) {
+  if (storage.driver === "s3") {
+    return S3_DELETE_REQUEST_TIMEOUT_MS + CLEANUP_S3_DELETE_LEASE_BUFFER_MS;
+  }
+  return CLEANUP_LEASE_MS;
+}
+
+export async function renewMediaCleanupProcessingLease(
+  db: PrismaClient,
+  jobId: string,
+  leaseOwner: string,
+  leaseMs: number,
+) {
+  const renewed = await db.mediaCleanupJob.updateMany({
+    where: { id: jobId, leaseOwner, status: MEDIA_CLEANUP_STATUS.processing },
+    data: { leaseUntil: new Date(Date.now() + leaseMs) },
+  });
+  return renewed.count === 1;
+}
+// An upload holds its reservation while the object is being written. Recovery may only take
+// the job over after this, so it must exceed the slowest realistic storage.put.
+export const UPLOAD_RESERVATION_MS = 15 * 60_000;
+const RETRY_BASE_MS = 30_000;
+const RETRY_MAX_MS = 60 * 60_000;
+const RECOVERY_BATCH = 50;
+
+export type MediaCleanupInput = {
+  workspaceId: string;
+  mediaAssetId?: string;
+  storageKey: string;
+  storageDriver: string;
+};
+
+export type MediaCleanupResult =
+  | { state: "completed" }
+  | {
+      state: "cancelled";
+      reason:
+        | "media_in_use"
+        | "media_asset_mismatch"
+        | "storage_key_in_use"
+        | "max_attempts_exceeded"
+        | "storage_driver_mismatch"
+        | "storage_delete_unavailable";
+    }
+  | { state: "pending"; reason: string; error?: unknown }
+  | { state: "busy" }
+  | { state: "deferred" }
+  | { state: "already_done"; status: "completed" | "cancelled" }
+  | { state: "not_found" }
+  | { state: "lease_lost" };
+
+function errorText(error: unknown) {
+  return (error instanceof Error ? error.message : String(error ?? "unknown cleanup error")).slice(0, 500);
+}
+
+function retryDelayMs(attempts: number) {
+  return Math.min(RETRY_BASE_MS * 2 ** Math.max(0, attempts - 1), RETRY_MAX_MS);
+}
+
+export async function enqueueMediaCleanup(db: PrismaClient, input: MediaCleanupInput) {
+  return db.mediaCleanupJob.create({
+    data: {
+      workspaceId: input.workspaceId,
+      mediaAssetId: input.mediaAssetId,
+      storageKey: input.storageKey,
+      storageDriver: input.storageDriver,
+      status: MEDIA_CLEANUP_STATUS.pending,
+      storageDeleted: false,
+      attempts: 0,
+    },
+  });
+}
+
+// Written before storage.put so that a crash or DB failure after the object lands can never
+// lose the fact that it has to be deleted. The uploader releases it by deleting the row in the
+// same transaction that creates the MediaAsset.
+export async function reserveMediaCleanup(
+  db: PrismaClient,
+  input: Omit<MediaCleanupInput, "mediaAssetId"> & { leaseOwner: string; leaseMs?: number },
+) {
+  const now = new Date();
+  return db.mediaCleanupJob.create({
+    data: {
+      workspaceId: input.workspaceId,
+      storageKey: input.storageKey,
+      storageDriver: input.storageDriver,
+      status: MEDIA_CLEANUP_STATUS.processing,
+      leaseOwner: input.leaseOwner,
+      processingAt: now,
+      leaseUntil: new Date(now.getTime() + (input.leaseMs ?? UPLOAD_RESERVATION_MS)),
+      storageDeleted: false,
+      attempts: 0,
+    },
+  });
+}
+
+export async function releaseMediaCleanup(
+  db: PrismaClient,
+  jobId: string,
+  leaseOwner: string,
+  error: unknown,
+  retryDelay = 0,
+) {
+  const released = await db.mediaCleanupJob.updateMany({
+    where: { id: jobId, leaseOwner, status: MEDIA_CLEANUP_STATUS.processing },
+    data: {
+      status: MEDIA_CLEANUP_STATUS.pending,
+      leaseOwner: null,
+      processingAt: null,
+      leaseUntil: new Date(Date.now() + retryDelay),
+      lastError: errorText(error),
+    },
+  });
+  return released.count === 1;
+}
+
+async function releaseQuietly(db: PrismaClient, jobId: string, leaseOwner: string, error: unknown, attempts: number) {
+  // If even this write fails the job stays "processing" with an expiring lease and is picked up
+  // by recovery, so the original failure is what the caller should see.
+  await releaseMediaCleanup(db, jobId, leaseOwner, error, retryDelayMs(attempts)).catch(() => false);
+}
+
+async function claim(db: PrismaClient, jobId: string, leaseOwner: string) {
+  const now = new Date();
+  const claimed = await db.mediaCleanupJob.updateMany({
+    where: {
+      id: jobId,
+      OR: [
+        { status: MEDIA_CLEANUP_STATUS.pending, leaseUntil: null },
+        { status: MEDIA_CLEANUP_STATUS.pending, leaseUntil: { lte: now } },
+        { status: MEDIA_CLEANUP_STATUS.processing, leaseUntil: null },
+        { status: MEDIA_CLEANUP_STATUS.processing, leaseUntil: { lte: now } },
+      ],
+    },
+    data: {
+      status: MEDIA_CLEANUP_STATUS.processing,
+      leaseOwner,
+      processingAt: now,
+      leaseUntil: new Date(now.getTime() + CLEANUP_LEASE_MS),
+      attempts: { increment: 1 },
+    },
+  });
+  return claimed.count === 1;
+}
+
+async function unclaimedState(db: PrismaClient, jobId: string): Promise<MediaCleanupResult> {
+  const job = await db.mediaCleanupJob.findUnique({ where: { id: jobId }, select: { status: true } });
+  if (!job) return { state: "not_found" };
+  if (job.status === MEDIA_CLEANUP_STATUS.completed || job.status === MEDIA_CLEANUP_STATUS.cancelled) {
+    return { state: "already_done", status: job.status };
+  }
+  return job.status === MEDIA_CLEANUP_STATUS.processing ? { state: "busy" } : { state: "deferred" };
+}
+
+type DbPhase = { outcome: "delete_object" } | { outcome: "cancelled"; reason: "media_in_use" | "media_asset_mismatch" | "storage_key_in_use" } | { outcome: "lease_lost" };
+
+export async function processMediaCleanup(
+  db: PrismaClient,
+  storage: StorageDriver,
+  jobId: string,
+  leaseOwner: string = randomUUID(),
+): Promise<MediaCleanupResult> {
+  try {
+    if (!(await claim(db, jobId, leaseOwner))) {
+      return await unclaimedState(db, jobId);
+    }
+  } catch (error) {
+    return { state: "pending", reason: "claim_failed", error };
+  }
+
+  let attempts = 1;
+  try {
+    const job = await db.mediaCleanupJob.findUnique({ where: { id: jobId } });
+    if (!job || job.leaseOwner !== leaseOwner || job.status !== MEDIA_CLEANUP_STATUS.processing) {
+      return { state: "lease_lost" };
+    }
+    attempts = job.attempts;
+
+    // Checked before touching the database: a job written for another backend must not be
+    // "completed" by deleting a same-named key somewhere else.
+    if (job.attempts > CLEANUP_MAX_ATTEMPTS) {
+      await abortJob(db, job.id, leaseOwner, "max_attempts_exceeded");
+      return { state: "cancelled", reason: "max_attempts_exceeded" };
+    }
+    if (job.storageDriver !== storage.driver) {
+      const reason = `storage_driver_mismatch:${job.storageDriver}!=${storage.driver}`;
+      await abortJob(db, job.id, leaseOwner, reason);
+      return { state: "cancelled", reason: "storage_driver_mismatch" };
+    }
+    if (!storage.delete) {
+      await abortJob(db, job.id, leaseOwner, "storage_delete_unavailable");
+      return { state: "cancelled", reason: "storage_delete_unavailable" };
+    }
+
+    // The MediaAsset row goes first, under the same row lock that saveDraft takes before linking
+    // media to a post. Once it commits nothing can attach this object any more, so the external
+    // delete below cannot race with a new PostMedia row.
+    const phase = await db.$transaction(async (tx): Promise<DbPhase> => {
+      const owned = await tx.$queryRaw<{ id: string }[]>`
+        SELECT "id" FROM "MediaCleanupJob"
+        WHERE "id" = ${job.id} AND "leaseOwner" = ${leaseOwner} AND "status" = 'processing'
+        FOR UPDATE`;
+      if (owned.length !== 1) return { outcome: "lease_lost" };
+
+      // A job without mediaAssetId is for an orphaned object only (failed upload); if a row now
+      // owns that key it is a live library file and must not be removed.
+      const byKey = await tx.mediaAsset.findUnique({ where: { storageKey: job.storageKey }, select: { id: true } });
+      const assetId = job.mediaAssetId;
+      if (byKey && byKey.id !== assetId) {
+        await cancelJob(tx, job.id, leaseOwner, "storage_key_in_use");
+        return { outcome: "cancelled", reason: "storage_key_in_use" };
+      }
+
+      if (assetId) {
+        await tx.$queryRaw`SELECT "id" FROM "MediaAsset" WHERE "id" = ${assetId} FOR UPDATE`;
+        const asset = await tx.mediaAsset.findUnique({ where: { id: assetId } });
+        if (asset) {
+          if (asset.workspaceId !== job.workspaceId || asset.storageKey !== job.storageKey) {
+            await cancelJob(tx, job.id, leaseOwner, "media_asset_mismatch");
+            return { outcome: "cancelled", reason: "media_asset_mismatch" };
+          }
+          const usage = await tx.postMedia.count({ where: { mediaId: asset.id } });
+          if (usage > 0) {
+            await cancelJob(tx, job.id, leaseOwner, "media_in_use");
+            return { outcome: "cancelled", reason: "media_in_use" };
+          }
+          const deleted = await tx.mediaAsset.deleteMany({ where: { id: asset.id, workspaceId: job.workspaceId } });
+          if (deleted.count !== 1) throw new Error("media_asset_delete_failed");
+        }
+      }
+      return { outcome: "delete_object" };
+    });
+
+    if (phase.outcome === "lease_lost") return { state: "lease_lost" };
+    if (phase.outcome === "cancelled") return { state: "cancelled", reason: phase.reason };
+
+    if (!(await renewMediaCleanupProcessingLease(db, job.id, leaseOwner, cleanupExternalDeleteLeaseMs(storage)))) {
+      return { state: "lease_lost" };
+    }
+
+    try {
+      await storage.delete(job.storageKey);
+    } catch (error) {
+      await releaseQuietly(db, job.id, leaseOwner, `storage_delete_failed:${errorText(error)}`, attempts);
+      return { state: "pending", reason: "storage_delete_failed", error };
+    }
+
+    // storageDeleted becomes true only here, after the backend confirmed the delete. If this
+    // write fails the next attempt deletes the (already missing) object again, which both
+    // drivers treat as success.
+    try {
+      const completed = await db.mediaCleanupJob.updateMany({
+        where: { id: job.id, leaseOwner, status: MEDIA_CLEANUP_STATUS.processing },
+        data: {
+          status: MEDIA_CLEANUP_STATUS.completed,
+          storageDeleted: true,
+          leaseOwner: null,
+          processingAt: null,
+          leaseUntil: null,
+          lastError: null,
+        },
+      });
+      return completed.count === 1 ? { state: "completed" } : { state: "lease_lost" };
+    } catch (error) {
+      await releaseQuietly(db, job.id, leaseOwner, `completion_failed:${errorText(error)}`, attempts);
+      return { state: "pending", reason: "completion_failed", error };
+    }
+  } catch (error) {
+    await releaseQuietly(db, jobId, leaseOwner, error, attempts);
+    return { state: "pending", reason: "cleanup_failed", error };
+  }
+}
+
+async function abortJob(db: PrismaClient, jobId: string, leaseOwner: string, reason: string) {
+  await db.mediaCleanupJob.updateMany({
+    where: { id: jobId, leaseOwner, status: MEDIA_CLEANUP_STATUS.processing },
+    data: {
+      status: MEDIA_CLEANUP_STATUS.cancelled,
+      leaseOwner: null,
+      processingAt: null,
+      leaseUntil: null,
+      lastError: reason,
+    },
+  });
+}
+
+async function cancelJob(tx: Prisma.TransactionClient, jobId: string, leaseOwner: string, reason: string) {
+  await tx.mediaCleanupJob.updateMany({
+    where: { id: jobId, leaseOwner, status: MEDIA_CLEANUP_STATUS.processing },
+    data: {
+      status: MEDIA_CLEANUP_STATUS.cancelled,
+      leaseOwner: null,
+      processingAt: null,
+      leaseUntil: null,
+      lastError: reason,
+    },
+  });
+}
+
+export async function processPendingMediaCleanupJobs(db: PrismaClient, storage: StorageDriver, workspaceId?: string) {
+  const now = new Date();
+  const jobs = await db.mediaCleanupJob.findMany({
+    where: {
+      ...(workspaceId ? { workspaceId } : {}),
+      OR: [
+        { status: MEDIA_CLEANUP_STATUS.pending, OR: [{ leaseUntil: null }, { leaseUntil: { lte: now } }] },
+        { status: MEDIA_CLEANUP_STATUS.processing, OR: [{ leaseUntil: null }, { leaseUntil: { lte: now } }] },
+      ],
+    },
+    select: { id: true },
+    orderBy: { createdAt: "asc" },
+    take: RECOVERY_BATCH,
+  });
+  const summary = { completed: 0, cancelled: 0, pending: 0, skipped: 0, errors: [] as string[] };
+  for (const job of jobs) {
+    const result = await processMediaCleanup(db, storage, job.id);
+    if (result.state === "completed") summary.completed += 1;
+    else if (result.state === "cancelled") summary.cancelled += 1;
+    else if (result.state === "pending") {
+      summary.pending += 1;
+      summary.errors.push(`${job.id}:${result.reason}`);
+    } else summary.skipped += 1;
+  }
+  return summary;
+}
+
+export async function lockMediaAssetsForMutation(
+  tx: Prisma.TransactionClient,
+  workspaceId: string,
+  mediaAssetIds: string[],
+) {
+  // Sorted so that two transactions locking overlapping sets always take the locks in the same
+  // order and cannot deadlock each other.
+  const uniqueIds = [...new Set(mediaAssetIds.filter(Boolean))].sort();
+  for (const mediaAssetId of uniqueIds) {
+    await tx.$queryRaw`SELECT "id" FROM "MediaAsset" WHERE "id" = ${mediaAssetId} FOR UPDATE`;
+    const asset = await tx.mediaAsset.findUnique({ where: { id: mediaAssetId } });
+    if (!asset || asset.workspaceId !== workspaceId) {
+      throw new AccessError(404, "Медиафайл не найден.");
+    }
+  }
+}

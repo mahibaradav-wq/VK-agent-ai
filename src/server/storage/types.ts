@@ -9,4 +9,5 @@ export type StorageDriver = {
   setupMessage?: string;
   put(key: string, bytes: Uint8Array, contentType: string): Promise<StoredObject>;
   get(key: string): Promise<Uint8Array>;
+  delete?(key: string): Promise<void>;
 };

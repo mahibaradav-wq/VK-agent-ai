@@ -12,6 +12,7 @@ import {
   parseVisualKind,
   prepareVisualPrompt,
   slideVisualPrompt,
+  studioReviseReserveUnits,
   visualAspectsByKind,
 } from "@/modules/ai/visual";
 
@@ -65,5 +66,11 @@ describe("visual studio helpers", () => {
     expect(parseVisualAspect("nope")).toBe("4:5");
     expect(parseVisualAspect("1:1", "video")).toBe("9:16");
     expect(parseVisualAspect("16:9", "video")).toBe("16:9");
+  });
+
+  it("matches Studio revise reserve units", () => {
+    expect(studioReviseReserveUnits({ rewriteText: true, rewriteVisual: false, platformCount: 1, slideCount: 4 })).toBe(2);
+    expect(studioReviseReserveUnits({ rewriteText: false, rewriteVisual: true, platformCount: 2, slideCount: 4 })).toBe(4);
+    expect(studioReviseReserveUnits({ rewriteText: true, rewriteVisual: true, platformCount: 2, slideCount: 4 })).toBe(8);
   });
 });
