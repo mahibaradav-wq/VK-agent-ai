@@ -11,6 +11,7 @@ import {
   enqueueMediaCleanup,
   processMediaCleanup,
   processPendingMediaCleanupJobs,
+  UPLOAD_DRIVER_MISMATCH_ERROR_PREFIX,
 } from "@/modules/media/media-cleanup";
 import { S3_DELETE_REQUEST_TIMEOUT_MS } from "@/server/storage/s3-storage";
 import { createPostService } from "@/modules/posts/post-service";
@@ -237,6 +238,57 @@ describe("persisted media cleanup", () => {
     expect(summary).toMatchObject({ completed: 0, cancelled: 0, pending: 0, skipped: 0 });
     expect(remove).not.toHaveBeenCalled();
     expect(await exists(asset.storageKey)).toBe(true);
+  });
+
+  it("blocks direct claim of an expired processing job tagged with upload driver mismatch", async () => {
+    const owner = await registerOwner("driver-mismatch-direct");
+    const { storage, remove, exists } = await trackedStorage();
+    const asset = await storedAsset(storage, owner);
+    const created = await jobFor(asset);
+    await prisma.mediaCleanupJob.update({
+      where: { id: created.id },
+      data: {
+        status: "processing",
+        leaseOwner: "stale-uploader",
+        leaseUntil: new Date(Date.now() - 1_000),
+        lastError: `${UPLOAD_DRIVER_MISMATCH_ERROR_PREFIX}:direct-call`,
+        storageDeleted: false,
+      },
+    });
+
+    await expect(processMediaCleanup(prisma, storage, created.id, "direct-worker")).resolves.toEqual({
+      state: "already_done",
+      status: "manual_review",
+    });
+    expect(remove).not.toHaveBeenCalled();
+    expect(await job(created.id)).toMatchObject({ status: "manual_review", storageDeleted: false, leaseOwner: null });
+    expect(await exists(asset.storageKey)).toBe(true);
+  });
+
+  it("does not let concurrent direct cleanup and recovery batch reclaim a tagged job", async () => {
+    const owner = await registerOwner("driver-mismatch-race");
+    const { storage, remove } = await trackedStorage();
+    const asset = await storedAsset(storage, owner);
+    const created = await jobFor(asset);
+    await prisma.mediaCleanupJob.update({
+      where: { id: created.id },
+      data: {
+        status: "processing",
+        leaseOwner: "stale-uploader",
+        leaseUntil: new Date(Date.now() - 1_000),
+        lastError: `${UPLOAD_DRIVER_MISMATCH_ERROR_PREFIX}:race`,
+        storageDeleted: false,
+      },
+    });
+
+    await Promise.all([
+      processMediaCleanup(prisma, storage, created.id, "worker-a"),
+      processPendingMediaCleanupJobs(prisma, storage, owner.workspaceId),
+    ]);
+    expect(remove).not.toHaveBeenCalled();
+    expect(await job(created.id)).toMatchObject({ status: "manual_review", storageDeleted: false });
+    await processPendingMediaCleanupJobs(prisma, storage, owner.workspaceId);
+    expect(remove).not.toHaveBeenCalled();
   });
 
   it("quarantines expired driver-mismatch processing jobs before recovery reclaim", async () => {

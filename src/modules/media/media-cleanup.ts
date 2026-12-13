@@ -8,7 +8,8 @@ import { S3_DELETE_REQUEST_TIMEOUT_MS } from "@/server/storage/s3-storage";
 
 // Status transitions (stored as TEXT, see migration 20261207120000_add_media_cleanup_job):
 //   pending    -> processing                       (claim; only when leaseUntil is unset or due)
-//   processing -> processing                       (reclaim after the lease expired)
+//   processing -> processing                       (reclaim after the lease expired; not when lastError
+//                                                    marks upload_reported_driver_mismatch)
 //   processing -> completed | cancelled | pending | manual_review  (only by the current leaseOwner)
 // completed, cancelled, and manual_review are terminal for automatic workers.
 export const MEDIA_CLEANUP_STATUS = {
@@ -221,16 +222,26 @@ async function releaseQuietly(db: PrismaClient, jobId: string, leaseOwner: strin
   await releaseMediaCleanup(db, jobId, leaseOwner, error, retryDelayMs(attempts)).catch(() => false);
 }
 
+function processingClaimableWithoutDriverMismatchMarker() {
+  return {
+    OR: [
+      { lastError: null },
+      { NOT: { lastError: { startsWith: UPLOAD_DRIVER_MISMATCH_ERROR_PREFIX } } },
+    ],
+  } satisfies Prisma.MediaCleanupJobWhereInput;
+}
+
 async function claim(db: PrismaClient, jobId: string, leaseOwner: string) {
   const now = new Date();
+  const processingClaimable = processingClaimableWithoutDriverMismatchMarker();
   const claimed = await db.mediaCleanupJob.updateMany({
     where: {
       id: jobId,
       OR: [
         { status: MEDIA_CLEANUP_STATUS.pending, leaseUntil: null },
         { status: MEDIA_CLEANUP_STATUS.pending, leaseUntil: { lte: now } },
-        { status: MEDIA_CLEANUP_STATUS.processing, leaseUntil: null },
-        { status: MEDIA_CLEANUP_STATUS.processing, leaseUntil: { lte: now } },
+        { status: MEDIA_CLEANUP_STATUS.processing, leaseUntil: null, ...processingClaimable },
+        { status: MEDIA_CLEANUP_STATUS.processing, leaseUntil: { lte: now }, ...processingClaimable },
       ],
     },
     data: {
@@ -268,6 +279,7 @@ export async function processMediaCleanup(
   jobId: string,
   leaseOwner: string = randomUUID(),
 ): Promise<MediaCleanupResult> {
+  await sweepDriverMismatchQuarantineCandidates(db);
   try {
     if (!(await claim(db, jobId, leaseOwner))) {
       return await unclaimedState(db, jobId);
