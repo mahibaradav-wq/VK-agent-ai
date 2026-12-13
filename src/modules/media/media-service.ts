@@ -44,12 +44,18 @@ async function alignUploadCleanupStorageKey(
   return updated.count === 1;
 }
 
-async function cancelUnresolvedUploadCleanup(db: PrismaClient, jobId: string, reason: string) {
+async function cancelDriverMismatchUploadReservation(
+  db: PrismaClient,
+  jobId: string,
+  leaseOwner: string,
+  reason: string,
+) {
   const trimmed = reason.slice(0, 500);
-  await db.mediaCleanupJob.updateMany({
+  const cancelled = await db.mediaCleanupJob.updateMany({
     where: {
       id: jobId,
-      status: { in: [MEDIA_CLEANUP_STATUS.pending, MEDIA_CLEANUP_STATUS.processing] },
+      leaseOwner,
+      status: MEDIA_CLEANUP_STATUS.processing,
     },
     data: {
       status: MEDIA_CLEANUP_STATUS.cancelled,
@@ -60,6 +66,7 @@ async function cancelUnresolvedUploadCleanup(db: PrismaClient, jobId: string, re
       storageDeleted: false,
     },
   });
+  return cancelled.count;
 }
 
 export function createMediaService(db: PrismaClient, storage: StorageDriver) {
@@ -164,13 +171,21 @@ export function createMediaService(db: PrismaClient, storage: StorageDriver) {
           return media;
         });
       } catch (error) {
-        await releaseMediaCleanup(db, reservation.id, leaseOwner, error).catch(() => false);
         const reportedDriverMismatch =
           reportedStorageDriver !== undefined && reportedStorageDriver !== storage.driver;
 
         if (reportedDriverMismatch) {
           const unresolvedReason = `upload_reported_driver_mismatch:reported=${reportedStorageDriver}:key=${objectKey}:configured=${storage.driver}`;
-          await cancelUnresolvedUploadCleanup(db, reservation.id, unresolvedReason);
+          const cancelled = await cancelDriverMismatchUploadReservation(
+            db,
+            reservation.id,
+            leaseOwner,
+            unresolvedReason,
+          );
+          const auditDetails =
+            cancelled === 1
+              ? `upload_unresolved_cleanup:driver_mismatch:job:${reservation.id}:${unresolvedReason}`
+              : `upload_unresolved_cleanup:driver_mismatch:cancel_failed:manual_review_required:job:${reservation.id}:${unresolvedReason}`;
           await db.auditLog
             .create({
               data: {
@@ -178,12 +193,14 @@ export function createMediaService(db: PrismaClient, storage: StorageDriver) {
                 entityType: "media",
                 entityId: objectKey,
                 actorId: userId,
-                details: `upload_unresolved_cleanup:driver_mismatch:job:${reservation.id}:${unresolvedReason}`,
+                details: auditDetails,
               },
             })
             .catch(() => undefined);
           throw error;
         }
+
+        await releaseMediaCleanup(db, reservation.id, leaseOwner, error).catch(() => false);
 
         if (objectKey !== key) {
           await alignUploadCleanupStorageKey(db, reservation.id, key, objectKey, workspaceId);

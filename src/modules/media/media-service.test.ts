@@ -308,6 +308,60 @@ describe("media upload with a persisted cleanup reservation", () => {
       where: { action: "MEDIA_COMPENSATION_PENDING", actorId: owner.userId, entityId: key },
     });
     expect(audit!.details).toMatch(/upload_unresolved_cleanup:driver_mismatch/);
+    expect(job!.status).not.toBe("pending");
+    expect(job!.leaseOwner).toBeNull();
+  });
+
+  it("never moves the reservation to pending on driver mismatch and worker recovery cannot delete", async () => {
+    const owner = await registerOwner("driver-mismatch-no-pending");
+    const { storage, put, remove, exists } = await trackedStorage();
+    storage.put = async (key, bytes, contentType) => {
+      const result = await put(key, bytes, contentType);
+      await createMediaService(prisma, storage).processPendingCleanup(owner.workspaceId);
+      return { key: result.key, driver: "s3" as const };
+    };
+
+    await expect(
+      createMediaService(prisma, storage).upload(owner.userId, owner.workspaceId, upload),
+    ).rejects.toThrow(/^storage_put_mismatch:s3:/);
+
+    const key = put.mock.calls[0]![0];
+    expect(remove).not.toHaveBeenCalled();
+    expect(await exists(key)).toBe(true);
+    const [job] = await jobsFor(owner.workspaceId);
+    expect(job).toMatchObject({ status: "cancelled", storageDeleted: false });
+    await createMediaService(prisma, storage).processPendingCleanup(owner.workspaceId);
+    expect(remove).not.toHaveBeenCalled();
+    expect(await exists(key)).toBe(true);
+  });
+
+  it("does not run configured storage delete when driver mismatch cancel loses the lease", async () => {
+    const owner = await registerOwner("driver-cancel-lost");
+    const { storage, put, remove, exists } = await trackedStorage();
+    storage.put = async (key, bytes, contentType) => {
+      await put(key, bytes, contentType);
+      await prisma.mediaCleanupJob.updateMany({
+        where: { workspaceId: owner.workspaceId, storageKey: key },
+        data: { leaseOwner: "competing-worker" },
+      });
+      return { key, driver: "s3" as const };
+    };
+
+    await expect(
+      createMediaService(prisma, storage).upload(owner.userId, owner.workspaceId, upload),
+    ).rejects.toThrow(/^storage_put_mismatch:s3:/);
+
+    const key = put.mock.calls[0]![0];
+    expect(remove).not.toHaveBeenCalled();
+    expect(await exists(key)).toBe(true);
+    const [audit] = await prisma.auditLog.findMany({
+      where: { action: "MEDIA_COMPENSATION_PENDING", actorId: owner.userId, entityId: key },
+      orderBy: { createdAt: "desc" },
+      take: 1,
+    });
+    expect(audit!.details).toMatch(/cancel_failed:manual_review_required/);
+    await createMediaService(prisma, storage).processPendingCleanup(owner.workspaceId);
+    expect(remove).not.toHaveBeenCalled();
   });
 
   it("does not delete via configured storage when the adapter reports another driver and a different key", async () => {
