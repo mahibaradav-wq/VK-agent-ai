@@ -143,12 +143,15 @@ describe("media upload with a persisted cleanup reservation", () => {
   });
 
   it("still deletes the object when recovery took the reservation over during a slow put", async () => {
+    const heartbeatEnv = process.env.MEDIA_UPLOAD_RESERVATION_HEARTBEAT;
+    process.env.MEDIA_UPLOAD_RESERVATION_HEARTBEAT = "0";
     const owner = await registerOwner("slow-put");
     const root = await mkdtemp(path.join(os.tmpdir(), "polka-media-service-"));
     const base = createLocalStorage(root);
     const storage: StorageDriver = {
       ...base,
       put: async (key, bytes, contentType) => {
+        await base.put(key, bytes, contentType);
         await prisma.mediaCleanupJob.updateMany({
           where: { workspaceId: owner.workspaceId, storageKey: key },
           data: { leaseUntil: new Date(Date.now() - 1_000) },
@@ -156,7 +159,7 @@ describe("media upload with a persisted cleanup reservation", () => {
         await expect(
           createMediaService(prisma, storage).processPendingCleanup(owner.workspaceId),
         ).resolves.toMatchObject({ completed: 1 });
-        return base.put(key, bytes, contentType);
+        return { key, driver: "local" as const };
       },
     };
 
@@ -168,6 +171,8 @@ describe("media upload with a persisted cleanup reservation", () => {
     expect(await access(path.join(root, key)).then(() => true, () => false)).toBe(false);
     expect(await prisma.mediaAsset.count({ where: { workspaceId: owner.workspaceId } })).toBe(0);
     expect(jobs.every((job) => job.status === "completed" && job.storageDeleted)).toBe(true);
+    if (heartbeatEnv === undefined) delete process.env.MEDIA_UPLOAD_RESERVATION_HEARTBEAT;
+    else process.env.MEDIA_UPLOAD_RESERVATION_HEARTBEAT = heartbeatEnv;
   });
 
   it("deletes the object at the adapter key when storage.put returns a different key", async () => {

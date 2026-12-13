@@ -14,6 +14,9 @@ import {
   releaseMediaCleanup,
   reserveMediaCleanup,
   resolveDriverMismatchUploadReservation,
+  startUploadReservationLeaseHeartbeat,
+  configuredUploadReservationHeartbeatMs,
+  configuredUploadReservationLeaseMs,
 } from "@/modules/media/media-cleanup";
 
 function storageKeyBelongsToWorkspace(workspaceId: string, storageKey: string) {
@@ -105,8 +108,15 @@ export function createMediaService(db: PrismaClient, storage: StorageDriver) {
 
       let objectKey = key;
       let reportedStorageDriver: string | undefined;
+      const heartbeat = startUploadReservationLeaseHeartbeat(db, reservation.id, leaseOwner, {
+        intervalMs: configuredUploadReservationHeartbeatMs(),
+        leaseMs: configuredUploadReservationLeaseMs(),
+      });
       try {
         const stored = await storage.put(key, input.bytes, validated.mimeType);
+        if (!heartbeat.leaseHeld()) {
+          throw new Error("media_upload_reservation_lost");
+        }
         objectKey = stored.key;
         reportedStorageDriver = stored.driver;
         const reportedDriverMismatch = stored.driver !== storage.driver;
@@ -185,6 +195,10 @@ export function createMediaService(db: PrismaClient, storage: StorageDriver) {
           throw error;
         }
 
+        if (error instanceof Error && error.message === "media_upload_reservation_lost") {
+          throw error;
+        }
+
         await releaseMediaCleanup(db, reservation.id, leaseOwner, error).catch(() => false);
 
         if (objectKey !== key) {
@@ -217,6 +231,8 @@ export function createMediaService(db: PrismaClient, storage: StorageDriver) {
           }).catch(() => undefined);
         }
         throw error;
+      } finally {
+        heartbeat.stop();
       }
     },
   };

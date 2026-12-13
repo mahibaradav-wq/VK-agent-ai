@@ -49,6 +49,78 @@ export async function renewMediaCleanupProcessingLease(
 // An upload holds its reservation while the object is being written. Recovery may only take
 // the job over after this, so it must exceed the slowest realistic storage.put.
 export const UPLOAD_RESERVATION_MS = 15 * 60_000;
+export const UPLOAD_RESERVATION_HEARTBEAT_MS = 60_000;
+
+export function configuredUploadReservationLeaseMs() {
+  const parsed = Number(process.env.UPLOAD_RESERVATION_MS);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : UPLOAD_RESERVATION_MS;
+}
+
+export function configuredUploadReservationHeartbeatMs() {
+  if (process.env.MEDIA_UPLOAD_RESERVATION_HEARTBEAT === "0") {
+    return 0;
+  }
+  const parsed = Number(process.env.UPLOAD_RESERVATION_HEARTBEAT_MS);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : UPLOAD_RESERVATION_HEARTBEAT_MS;
+}
+
+export async function renewUploadReservationLease(
+  db: PrismaClient,
+  jobId: string,
+  leaseOwner: string,
+  leaseMs: number = UPLOAD_RESERVATION_MS,
+) {
+  const renewed = await db.mediaCleanupJob.updateMany({
+    where: {
+      id: jobId,
+      leaseOwner,
+      status: MEDIA_CLEANUP_STATUS.processing,
+    },
+    data: {
+      leaseUntil: new Date(Date.now() + leaseMs),
+    },
+  });
+  return renewed.count === 1;
+}
+
+export type UploadReservationHeartbeat = {
+  leaseHeld: () => boolean;
+  stop: () => void;
+};
+
+export function startUploadReservationLeaseHeartbeat(
+  db: PrismaClient,
+  jobId: string,
+  leaseOwner: string,
+  options: { intervalMs?: number; leaseMs?: number } = {},
+): UploadReservationHeartbeat {
+  const intervalMs = options.intervalMs ?? configuredUploadReservationHeartbeatMs();
+  const leaseMs = options.leaseMs ?? configuredUploadReservationLeaseMs();
+  if (intervalMs <= 0) {
+    return { leaseHeld: () => true, stop: () => undefined };
+  }
+
+  let stopped = false;
+  let leaseHeld = true;
+
+  const timer = setInterval(() => {
+    if (stopped) return;
+    void renewUploadReservationLease(db, jobId, leaseOwner, leaseMs).then((ok) => {
+      if (!ok) leaseHeld = false;
+    });
+  }, intervalMs);
+  if (typeof timer === "object" && timer !== null && "unref" in timer) {
+    (timer as NodeJS.Timeout).unref();
+  }
+
+  return {
+    leaseHeld: () => leaseHeld,
+    stop: () => {
+      stopped = true;
+      clearInterval(timer);
+    },
+  };
+}
 const RETRY_BASE_MS = 30_000;
 const RETRY_MAX_MS = 60 * 60_000;
 const RECOVERY_BATCH = 50;
@@ -117,7 +189,7 @@ export async function reserveMediaCleanup(
       status: MEDIA_CLEANUP_STATUS.processing,
       leaseOwner: input.leaseOwner,
       processingAt: now,
-      leaseUntil: new Date(now.getTime() + (input.leaseMs ?? UPLOAD_RESERVATION_MS)),
+      leaseUntil: new Date(now.getTime() + (input.leaseMs ?? configuredUploadReservationLeaseMs())),
       storageDeleted: false,
       attempts: 0,
     },
