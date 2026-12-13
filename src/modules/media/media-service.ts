@@ -44,6 +44,24 @@ async function alignUploadCleanupStorageKey(
   return updated.count === 1;
 }
 
+async function cancelUnresolvedUploadCleanup(db: PrismaClient, jobId: string, reason: string) {
+  const trimmed = reason.slice(0, 500);
+  await db.mediaCleanupJob.updateMany({
+    where: {
+      id: jobId,
+      status: { in: [MEDIA_CLEANUP_STATUS.pending, MEDIA_CLEANUP_STATUS.processing] },
+    },
+    data: {
+      status: MEDIA_CLEANUP_STATUS.cancelled,
+      leaseOwner: null,
+      processingAt: null,
+      leaseUntil: null,
+      lastError: trimmed,
+      storageDeleted: false,
+    },
+  });
+}
+
 export function createMediaService(db: PrismaClient, storage: StorageDriver) {
   const access = createAccessService(db);
 
@@ -103,11 +121,17 @@ export function createMediaService(db: PrismaClient, storage: StorageDriver) {
       });
 
       let objectKey = key;
+      let reportedStorageDriver: string | undefined;
       try {
         const stored = await storage.put(key, input.bytes, validated.mimeType);
         objectKey = stored.key;
-        if (stored.key !== key || stored.driver !== storage.driver) {
-          await alignUploadCleanupStorageKey(db, reservation.id, key, objectKey, workspaceId, leaseOwner);
+        reportedStorageDriver = stored.driver;
+        const reportedDriverMismatch = stored.driver !== storage.driver;
+        const reportedKeyMismatch = stored.key !== key;
+        if (reportedKeyMismatch || reportedDriverMismatch) {
+          if (reportedKeyMismatch && !reportedDriverMismatch) {
+            await alignUploadCleanupStorageKey(db, reservation.id, key, objectKey, workspaceId, leaseOwner);
+          }
           throw new Error(`storage_put_mismatch:${stored.driver}:${stored.key}`);
         }
         return await db.$transaction(async (tx) => {
@@ -141,6 +165,26 @@ export function createMediaService(db: PrismaClient, storage: StorageDriver) {
         });
       } catch (error) {
         await releaseMediaCleanup(db, reservation.id, leaseOwner, error).catch(() => false);
+        const reportedDriverMismatch =
+          reportedStorageDriver !== undefined && reportedStorageDriver !== storage.driver;
+
+        if (reportedDriverMismatch) {
+          const unresolvedReason = `upload_reported_driver_mismatch:reported=${reportedStorageDriver}:key=${objectKey}:configured=${storage.driver}`;
+          await cancelUnresolvedUploadCleanup(db, reservation.id, unresolvedReason);
+          await db.auditLog
+            .create({
+              data: {
+                action: "MEDIA_COMPENSATION_PENDING",
+                entityType: "media",
+                entityId: objectKey,
+                actorId: userId,
+                details: `upload_unresolved_cleanup:driver_mismatch:job:${reservation.id}:${unresolvedReason}`,
+              },
+            })
+            .catch(() => undefined);
+          throw error;
+        }
+
         if (objectKey !== key) {
           await alignUploadCleanupStorageKey(db, reservation.id, key, objectKey, workspaceId);
         }

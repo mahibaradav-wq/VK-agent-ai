@@ -272,6 +272,81 @@ describe("media upload with a persisted cleanup reservation", () => {
     expect(jobs[0]).toMatchObject({ status: "cancelled", storageDeleted: false, lastError: "storage_key_in_use" });
   });
 
+  it("does not delete via configured storage when the adapter reports another driver with the same key", async () => {
+    const owner = await registerOwner("driver-mismatch-same-key");
+    const { storage, put, remove, exists } = await trackedStorage();
+    storage.put = async (key, bytes, contentType) => {
+      const result = await put(key, bytes, contentType);
+      return { key: result.key, driver: "s3" as const };
+    };
+
+    await expect(
+      createMediaService(prisma, storage).upload(owner.userId, owner.workspaceId, upload),
+    ).rejects.toThrow(/^storage_put_mismatch:s3:/);
+
+    const key = put.mock.calls[0]![0];
+    expect(remove).not.toHaveBeenCalled();
+    expect(await exists(key)).toBe(true);
+    const [job] = await jobsFor(owner.workspaceId);
+    expect(job).toMatchObject({
+      storageKey: key,
+      status: "cancelled",
+      storageDeleted: false,
+      storageDriver: "local",
+    });
+    expect(job!.lastError).toMatch(/upload_reported_driver_mismatch:reported=s3/);
+    expect(
+      await prisma.auditLog.count({
+        where: {
+          action: "MEDIA_COMPENSATION_PENDING",
+          actorId: owner.userId,
+          entityId: key,
+        },
+      }),
+    ).toBe(1);
+    const [audit] = await prisma.auditLog.findMany({
+      where: { action: "MEDIA_COMPENSATION_PENDING", actorId: owner.userId, entityId: key },
+    });
+    expect(audit!.details).toMatch(/upload_unresolved_cleanup:driver_mismatch/);
+  });
+
+  it("does not delete via configured storage when the adapter reports another driver and a different key", async () => {
+    const owner = await registerOwner("driver-mismatch-diff-key");
+    const root = await mkdtemp(path.join(os.tmpdir(), "polka-media-service-"));
+    const base = createLocalStorage(root);
+    const actualKey = `${owner.workspaceId}/written-elsewhere`;
+    const remove = vi.fn(async (key: string) => base.delete!(key));
+    const storage: StorageDriver = {
+      ...base,
+      delete: remove,
+      put: async (_key, bytes, contentType) => {
+        await base.put(actualKey, bytes, contentType);
+        return { key: actualKey, driver: "s3" as const };
+      },
+    };
+    const exists = (key: string) => access(path.join(root, key)).then(() => true, () => false);
+
+    await expect(
+      createMediaService(prisma, storage).upload(owner.userId, owner.workspaceId, upload),
+    ).rejects.toThrow(`storage_put_mismatch:s3:${actualKey}`);
+
+    expect(remove).not.toHaveBeenCalled();
+    expect(await exists(actualKey)).toBe(true);
+    const [job] = await jobsFor(owner.workspaceId);
+    expect(job!.storageKey).not.toBe(actualKey);
+    expect(job).toMatchObject({ status: "cancelled", storageDeleted: false });
+    expect(job!.lastError).toMatch(/upload_reported_driver_mismatch/);
+    expect(
+      await prisma.auditLog.count({
+        where: {
+          action: "MEDIA_COMPENSATION_PENDING",
+          actorId: owner.userId,
+          details: { contains: "driver_mismatch" },
+        },
+      }),
+    ).toBeGreaterThanOrEqual(1);
+  });
+
   it("surfaces the upload mismatch error even when compensation cleanup enqueue fails", async () => {
     const owner = await registerOwner("mismatch-error-primary");
     const root = await mkdtemp(path.join(os.tmpdir(), "polka-media-service-"));
