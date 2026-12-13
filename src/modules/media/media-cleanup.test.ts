@@ -211,6 +211,57 @@ describe("persisted media cleanup", () => {
     expect(s3Storage.delete).toHaveBeenCalledTimes(1);
   });
 
+  it("never reclaims manual_review jobs and skips them during pending sweeps", async () => {
+    const owner = await registerOwner("manual-review");
+    const { storage, remove, exists } = await trackedStorage();
+    const asset = await storedAsset(storage, owner);
+    const created = await jobFor(asset);
+    await prisma.mediaCleanupJob.update({
+      where: { id: created.id },
+      data: {
+        status: "manual_review",
+        leaseOwner: null,
+        leaseUntil: null,
+        processingAt: null,
+        storageDeleted: false,
+        lastError: "upload_reported_driver_mismatch:test",
+      },
+    });
+
+    await expect(processMediaCleanup(prisma, storage, created.id)).resolves.toEqual({
+      state: "already_done",
+      status: "manual_review",
+    });
+    expect(remove).not.toHaveBeenCalled();
+    const summary = await processPendingMediaCleanupJobs(prisma, storage, owner.workspaceId);
+    expect(summary).toMatchObject({ completed: 0, cancelled: 0, pending: 0, skipped: 0 });
+    expect(remove).not.toHaveBeenCalled();
+    expect(await exists(asset.storageKey)).toBe(true);
+  });
+
+  it("quarantines expired driver-mismatch processing jobs before recovery reclaim", async () => {
+    const owner = await registerOwner("driver-mismatch-sweep");
+    const { storage, remove, exists } = await trackedStorage();
+    const asset = await storedAsset(storage, owner);
+    const created = await jobFor(asset);
+    await prisma.mediaCleanupJob.update({
+      where: { id: created.id },
+      data: {
+        status: "processing",
+        leaseOwner: "competing-worker",
+        leaseUntil: new Date(Date.now() - 1_000),
+        lastError: "upload_reported_driver_mismatch:stale-reservation",
+        storageDeleted: false,
+      },
+    });
+
+    const summary = await processPendingMediaCleanupJobs(prisma, storage, owner.workspaceId);
+    expect(summary).toMatchObject({ completed: 0, cancelled: 0, pending: 0, skipped: 0 });
+    expect(remove).not.toHaveBeenCalled();
+    expect(await job(created.id)).toMatchObject({ status: "manual_review", storageDeleted: false, leaseOwner: null });
+    expect(await exists(asset.storageKey)).toBe(true);
+  });
+
   it("does not steal a live lease but recovers an expired one", async () => {
     const owner = await registerOwner("lease");
     const { storage, remove } = await trackedStorage();

@@ -9,14 +9,17 @@ import { S3_DELETE_REQUEST_TIMEOUT_MS } from "@/server/storage/s3-storage";
 // Status transitions (stored as TEXT, see migration 20261207120000_add_media_cleanup_job):
 //   pending    -> processing                       (claim; only when leaseUntil is unset or due)
 //   processing -> processing                       (reclaim after the lease expired)
-//   processing -> completed | cancelled | pending  (only by the current leaseOwner)
-// completed and cancelled are terminal.
+//   processing -> completed | cancelled | pending | manual_review  (only by the current leaseOwner)
+// completed, cancelled, and manual_review are terminal for automatic workers.
 export const MEDIA_CLEANUP_STATUS = {
   pending: "pending",
   processing: "processing",
   completed: "completed",
   cancelled: "cancelled",
+  manual_review: "manual_review",
 } as const;
+
+export const UPLOAD_DRIVER_MISMATCH_ERROR_PREFIX = "upload_reported_driver_mismatch";
 
 export const CLEANUP_MAX_ATTEMPTS = 20;
 export const CLEANUP_LEASE_MS = 60_000;
@@ -71,7 +74,7 @@ export type MediaCleanupResult =
   | { state: "pending"; reason: string; error?: unknown }
   | { state: "busy" }
   | { state: "deferred" }
-  | { state: "already_done"; status: "completed" | "cancelled" }
+  | { state: "already_done"; status: "completed" | "cancelled" | "manual_review" }
   | { state: "not_found" }
   | { state: "lease_lost" };
 
@@ -140,6 +143,78 @@ export async function releaseMediaCleanup(
   return released.count === 1;
 }
 
+export type ResolveDriverMismatchOutcome = "cancelled" | "quarantined" | "deferred";
+
+export async function resolveDriverMismatchUploadReservation(
+  db: PrismaClient,
+  jobId: string,
+  uploadLeaseOwner: string,
+  reason: string,
+): Promise<ResolveDriverMismatchOutcome> {
+  const now = new Date();
+  const baseReason = reason.slice(0, 400);
+
+  await db.mediaCleanupJob.updateMany({
+    where: { id: jobId, leaseOwner: uploadLeaseOwner, status: MEDIA_CLEANUP_STATUS.processing },
+    data: { lastError: baseReason },
+  });
+
+  const cancelled = await db.mediaCleanupJob.updateMany({
+    where: { id: jobId, leaseOwner: uploadLeaseOwner, status: MEDIA_CLEANUP_STATUS.processing },
+    data: {
+      status: MEDIA_CLEANUP_STATUS.cancelled,
+      leaseOwner: null,
+      processingAt: null,
+      leaseUntil: null,
+      lastError: baseReason,
+      storageDeleted: false,
+    },
+  });
+  if (cancelled.count === 1) return "cancelled";
+
+  const quarantineReason = `${baseReason}:cancel_failed:lease_lost`.slice(0, 500);
+  const quarantined = await db.mediaCleanupJob.updateMany({
+    where: {
+      id: jobId,
+      status: MEDIA_CLEANUP_STATUS.processing,
+      OR: [
+        { leaseOwner: uploadLeaseOwner },
+        { leaseUntil: null },
+        { leaseUntil: { lte: now } },
+      ],
+    },
+    data: {
+      status: MEDIA_CLEANUP_STATUS.manual_review,
+      leaseOwner: null,
+      processingAt: null,
+      leaseUntil: null,
+      lastError: quarantineReason,
+      storageDeleted: false,
+    },
+  });
+  if (quarantined.count === 1) return "quarantined";
+
+  return "deferred";
+}
+
+export async function sweepDriverMismatchQuarantineCandidates(db: PrismaClient) {
+  const now = new Date();
+  await db.mediaCleanupJob.updateMany({
+    where: {
+      status: MEDIA_CLEANUP_STATUS.processing,
+      leaseUntil: { lte: now },
+      lastError: { startsWith: UPLOAD_DRIVER_MISMATCH_ERROR_PREFIX },
+    },
+    data: {
+      status: MEDIA_CLEANUP_STATUS.manual_review,
+      leaseOwner: null,
+      processingAt: null,
+      leaseUntil: null,
+      storageDeleted: false,
+    },
+  });
+}
+
 async function releaseQuietly(db: PrismaClient, jobId: string, leaseOwner: string, error: unknown, attempts: number) {
   // If even this write fails the job stays "processing" with an expiring lease and is picked up
   // by recovery, so the original failure is what the caller should see.
@@ -172,8 +247,15 @@ async function claim(db: PrismaClient, jobId: string, leaseOwner: string) {
 async function unclaimedState(db: PrismaClient, jobId: string): Promise<MediaCleanupResult> {
   const job = await db.mediaCleanupJob.findUnique({ where: { id: jobId }, select: { status: true } });
   if (!job) return { state: "not_found" };
-  if (job.status === MEDIA_CLEANUP_STATUS.completed || job.status === MEDIA_CLEANUP_STATUS.cancelled) {
-    return { state: "already_done", status: job.status };
+  if (
+    job.status === MEDIA_CLEANUP_STATUS.completed ||
+    job.status === MEDIA_CLEANUP_STATUS.cancelled ||
+    job.status === MEDIA_CLEANUP_STATUS.manual_review
+  ) {
+    return {
+      state: "already_done",
+      status: job.status as "completed" | "cancelled" | "manual_review",
+    };
   }
   return job.status === MEDIA_CLEANUP_STATUS.processing ? { state: "busy" } : { state: "deferred" };
 }
@@ -324,6 +406,7 @@ async function cancelJob(tx: Prisma.TransactionClient, jobId: string, leaseOwner
 }
 
 export async function processPendingMediaCleanupJobs(db: PrismaClient, storage: StorageDriver, workspaceId?: string) {
+  await sweepDriverMismatchQuarantineCandidates(db);
   const now = new Date();
   const jobs = await db.mediaCleanupJob.findMany({
     where: {
