@@ -5,6 +5,7 @@ import {
   UPLOAD_DRIVER_MISMATCH_ERROR_PREFIX,
   authorizeExternalStorageDelete,
   processMediaCleanup,
+  tagUploadDriverMismatchOnReservation,
 } from "@/modules/media/media-cleanup";
 import { createLocalStorage } from "@/server/storage/local-storage";
 import { prisma } from "@/server/db/prisma";
@@ -81,10 +82,12 @@ describe("media cleanup external delete gate (PostgreSQL)", () => {
         lastError: `${UPLOAD_DRIVER_MISMATCH_ERROR_PREFIX}:between-phases`,
       },
     });
-    await expect(authorizeExternalStorageDelete(prisma, job.id, "worker-b", "local")).resolves.toBe(false);
+    await expect(authorizeExternalStorageDelete(prisma, job.id, "worker-b", "local", job.deleteFence)).resolves.toBe(
+      false,
+    );
   });
 
-  it("requires both authorize checks to pass immediately before external delete", async () => {
+  it("requires matching deleteFence to authorize external delete", async () => {
     const owner = await registerOwner("double-authorize");
     const job = await prisma.mediaCleanupJob.create({
       data: {
@@ -100,11 +103,21 @@ describe("media cleanup external delete gate (PostgreSQL)", () => {
       },
     });
 
-    await expect(authorizeExternalStorageDelete(prisma, job.id, "worker-c", "local")).resolves.toBe(true);
-    await prisma.mediaCleanupJob.update({
-      where: { id: job.id },
-      data: { lastError: `${UPLOAD_DRIVER_MISMATCH_ERROR_PREFIX}:tagged-after-first-authorize` },
-    });
-    await expect(authorizeExternalStorageDelete(prisma, job.id, "worker-c", "local")).resolves.toBe(false);
+    const fresh = await prisma.mediaCleanupJob.findUniqueOrThrow({ where: { id: job.id } });
+    await expect(
+      authorizeExternalStorageDelete(prisma, job.id, "worker-c", "local", fresh.deleteFence),
+    ).resolves.toBe(true);
+    await tagUploadDriverMismatchOnReservation(
+      prisma,
+      job.id,
+      `${UPLOAD_DRIVER_MISMATCH_ERROR_PREFIX}:tagged-after-fence`,
+    );
+    const bumped = await prisma.mediaCleanupJob.findUniqueOrThrow({ where: { id: job.id } });
+    await expect(
+      authorizeExternalStorageDelete(prisma, job.id, "worker-c", "local", fresh.deleteFence),
+    ).resolves.toBe(false);
+    await expect(
+      authorizeExternalStorageDelete(prisma, job.id, "worker-c", "local", bumped.deleteFence),
+    ).resolves.toBe(false);
   });
 });

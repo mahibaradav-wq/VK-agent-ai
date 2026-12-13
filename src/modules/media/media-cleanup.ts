@@ -22,6 +22,26 @@ export const MEDIA_CLEANUP_STATUS = {
 
 export const UPLOAD_DRIVER_MISMATCH_ERROR_PREFIX = "upload_reported_driver_mismatch";
 
+const MEDIA_CLEANUP_JOB_ADVISORY_NAMESPACE = 0x4d434a;
+
+async function withMediaCleanupJobCoordinationLock<T>(
+  db: PrismaClient,
+  jobId: string,
+  fn: () => Promise<T>,
+): Promise<T> {
+  const lockNamespace = MEDIA_CLEANUP_JOB_ADVISORY_NAMESPACE;
+  await db.$executeRaw`SELECT pg_advisory_lock(${lockNamespace}::int, hashtext(${jobId}))`;
+  try {
+    return await fn();
+  } finally {
+    await db.$executeRaw`SELECT pg_advisory_unlock(${lockNamespace}::int, hashtext(${jobId}))`;
+  }
+}
+
+function orphanCleanupAdvisoryKey(workspaceId: string, storageKey: string) {
+  return `${workspaceId}:${storageKey}`;
+}
+
 export function hasUploadDriverMismatchMarker(lastError: string | null | undefined) {
   return Boolean(lastError?.startsWith(UPLOAD_DRIVER_MISMATCH_ERROR_PREFIX));
 }
@@ -282,11 +302,32 @@ export async function findActiveMediaCleanupJobForStorageKey(
 }
 
 export async function enqueueOrphanObjectCleanup(db: PrismaClient, input: MediaCleanupInput) {
-  const existing = await findActiveMediaCleanupJobForStorageKey(db, input.workspaceId, input.storageKey);
-  if (existing) {
-    return existing;
-  }
-  return enqueueMediaCleanup(db, input);
+  return db.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${orphanCleanupAdvisoryKey(input.workspaceId, input.storageKey)}))`;
+    const existing = await tx.mediaCleanupJob.findFirst({
+      where: {
+        workspaceId: input.workspaceId,
+        storageKey: input.storageKey,
+        status: { in: [MEDIA_CLEANUP_STATUS.pending, MEDIA_CLEANUP_STATUS.processing] },
+      },
+      orderBy: { createdAt: "desc" },
+    });
+    if (existing) {
+      return existing;
+    }
+    return tx.mediaCleanupJob.create({
+      data: {
+        workspaceId: input.workspaceId,
+        mediaAssetId: input.mediaAssetId,
+        storageKey: input.storageKey,
+        storageDriver: input.storageDriver,
+        status: MEDIA_CLEANUP_STATUS.pending,
+        storageDeleted: false,
+        attempts: 0,
+        deleteFence: 0,
+      },
+    });
+  });
 }
 
 export async function enqueueMediaCleanup(db: PrismaClient, input: MediaCleanupInput) {
@@ -354,9 +395,14 @@ export async function tagUploadDriverMismatchOnReservation(
   reason: string,
 ) {
   const baseReason = reason.slice(0, 400);
-  await db.mediaCleanupJob.updateMany({
-    where: { id: jobId, status: MEDIA_CLEANUP_STATUS.processing },
-    data: { lastError: baseReason },
+  await withMediaCleanupJobCoordinationLock(db, jobId, async () => {
+    await db.mediaCleanupJob.updateMany({
+      where: { id: jobId, status: MEDIA_CLEANUP_STATUS.processing },
+      data: {
+        lastError: baseReason,
+        deleteFence: { increment: 1 },
+      },
+    });
   });
 }
 
@@ -483,7 +529,7 @@ async function unclaimedState(db: PrismaClient, jobId: string): Promise<MediaCle
 }
 
 type DbPhase =
-  | { outcome: "delete_object" }
+  | { outcome: "delete_object"; deleteFence: number }
   | {
       outcome: "cancelled";
       reason: "media_in_use" | "media_asset_mismatch" | "storage_key_in_use" | "upload_driver_mismatch_tagged";
@@ -495,6 +541,7 @@ export async function authorizeExternalStorageDelete(
   jobId: string,
   leaseOwner: string,
   storageDriver: string,
+  deleteFence: number,
 ) {
   const authorized = await db.mediaCleanupJob.updateMany({
     where: {
@@ -502,6 +549,7 @@ export async function authorizeExternalStorageDelete(
       leaseOwner,
       status: MEDIA_CLEANUP_STATUS.processing,
       storageDriver,
+      deleteFence,
       OR: [
         { lastError: null },
         { NOT: { lastError: { startsWith: UPLOAD_DRIVER_MISMATCH_ERROR_PREFIX } } },
@@ -604,7 +652,7 @@ export async function processMediaCleanup(
 
       const lockedJob = await tx.mediaCleanupJob.findUnique({
         where: { id: job.id },
-        select: { lastError: true },
+        select: { lastError: true, deleteFence: true },
       });
       if (hasUploadDriverMismatchMarker(lockedJob?.lastError)) {
         await quarantineProcessingJob(tx, job.id, leaseOwner, lockedJob!.lastError!);
@@ -637,17 +685,18 @@ export async function processMediaCleanup(
           if (deleted.count !== 1) throw new Error("media_asset_delete_failed");
         }
       }
-      return { outcome: "delete_object" };
+      return { outcome: "delete_object", deleteFence: lockedJob!.deleteFence };
     });
 
     if (phase.outcome === "lease_lost") return { state: "lease_lost" };
     if (phase.outcome === "cancelled") return { state: "cancelled", reason: phase.reason };
 
+  return await withMediaCleanupJobCoordinationLock(db, job.id, async () => {
     if (!(await renewMediaCleanupProcessingLease(db, job.id, leaseOwner, cleanupExternalDeleteLeaseMs(storage)))) {
-      return { state: "lease_lost" };
+      return { state: "lease_lost" } as MediaCleanupResult;
     }
 
-    if (!(await authorizeExternalStorageDelete(db, job.id, leaseOwner, storage.driver))) {
+    const handleAuthorizeFailure = async (): Promise<MediaCleanupResult> => {
       await sweepDriverMismatchQuarantineCandidates(db);
       const refreshed = await db.mediaCleanupJob.findUnique({
         where: { id: job.id },
@@ -670,6 +719,7 @@ export async function processMediaCleanup(
             processingAt: null,
             leaseUntil: null,
             storageDeleted: false,
+            deleteFence: { increment: 1 },
           },
         });
         if (quarantined.count === 1) {
@@ -677,24 +727,44 @@ export async function processMediaCleanup(
         }
       }
       return { state: "lease_lost" };
+    };
+
+    if (
+      !(await authorizeExternalStorageDelete(
+        db,
+        job.id,
+        leaseOwner,
+        storage.driver,
+        phase.deleteFence,
+      ))
+    ) {
+      return handleAuthorizeFailure();
+    }
+
+    const deleteObject = storage.delete;
+    if (!deleteObject) {
+      return { state: "cancelled", reason: "storage_delete_unavailable" };
     }
 
     try {
-      if (!(await authorizeExternalStorageDelete(db, job.id, leaseOwner, storage.driver))) {
-        return { state: "lease_lost" };
-      }
-      await storage.delete(job.storageKey);
+      await deleteObject.call(storage, job.storageKey);
     } catch (error) {
       await releaseQuietly(db, job.id, leaseOwner, `storage_delete_failed:${errorText(error)}`, attempts);
       return { state: "pending", reason: "storage_delete_failed", error };
     }
 
-    // storageDeleted becomes true only here, after the backend confirmed the delete. If this
-    // write fails the next attempt deletes the (already missing) object again, which both
-    // drivers treat as success.
     try {
       const completed = await db.mediaCleanupJob.updateMany({
-        where: { id: job.id, leaseOwner, status: MEDIA_CLEANUP_STATUS.processing },
+        where: {
+          id: job.id,
+          leaseOwner,
+          status: MEDIA_CLEANUP_STATUS.processing,
+          deleteFence: phase.deleteFence,
+          OR: [
+            { lastError: null },
+            { NOT: { lastError: { startsWith: UPLOAD_DRIVER_MISMATCH_ERROR_PREFIX } } },
+          ],
+        },
         data: {
           status: MEDIA_CLEANUP_STATUS.completed,
           storageDeleted: true,
@@ -704,11 +774,12 @@ export async function processMediaCleanup(
           lastError: null,
         },
       });
-      return completed.count === 1 ? { state: "completed" } : { state: "lease_lost" };
+      return completed.count === 1 ? { state: "completed" } : await handleAuthorizeFailure();
     } catch (error) {
       await releaseQuietly(db, job.id, leaseOwner, `completion_failed:${errorText(error)}`, attempts);
       return { state: "pending", reason: "completion_failed", error };
     }
+  });
   } catch (error) {
     await releaseQuietly(db, jobId, leaseOwner, error, attempts);
     return { state: "pending", reason: "cleanup_failed", error };
@@ -756,6 +827,7 @@ async function quarantineProcessingJob(
       leaseUntil: null,
       lastError: reason.slice(0, 500),
       storageDeleted: false,
+      deleteFence: { increment: 1 },
     },
   });
 }
