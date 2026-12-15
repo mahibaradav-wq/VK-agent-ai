@@ -1,0 +1,3 @@
+-- MediaCleanupJob.status is unconstrained TEXT. Workers now treat "manual_review" as a
+-- terminal quarantine state for upload driver-mismatch reservations that could not be
+-- cancelled while holding the uploader lease (no schema change required).

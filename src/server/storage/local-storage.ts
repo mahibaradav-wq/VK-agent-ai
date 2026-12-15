@@ -1,4 +1,4 @@
-import { lstat, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { AccessError } from "@/modules/access/permissions";
@@ -82,6 +82,36 @@ export function createLocalStorage(rootDir: string): StorageDriver {
           throw error;
         }
         throw new AccessError(404, "Файл не найден в локальном хранилище.");
+      }
+    },
+    async delete(key) {
+      const { root, fullPath } = resolveContainedPath(rootDir, key);
+      // Same containment model as get(): resolve the target inode immediately before unlink.
+      // Residual TOCTOU: a privileged attacker swapping the path between realpath and rm could
+      // theoretically redirect deletion; mitigating that without platform-specific O_NOFOLLOW
+      // open+unlink would complicate Windows/Linux parity, so deployments must trust the OS user
+      // that can mutate files under LOCAL_STORAGE_DIR.
+      try {
+        const rootReal = await realpath(root);
+        const rootPrefix = rootReal.endsWith(path.sep) ? rootReal : `${rootReal}${path.sep}`;
+        const stat = await lstat(fullPath);
+        if (stat.isSymbolicLink()) {
+          throw new AccessError(400, "Символические ссылки в локальном хранилище запрещены.");
+        }
+        const targetReal = await realpath(fullPath);
+        if (!targetReal.startsWith(rootPrefix)) {
+          throw new AccessError(400, "Путь локального хранилища выходит за пределы каталога.");
+        }
+        await rm(targetReal, { force: true });
+      } catch (error) {
+        if (error instanceof AccessError) {
+          throw error;
+        }
+        const code = (error as NodeJS.ErrnoException | undefined)?.code;
+        if (code === "ENOENT") {
+          return;
+        }
+        throw error;
       }
     },
   };

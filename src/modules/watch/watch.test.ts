@@ -151,15 +151,21 @@ describe("VK watch idea agent", () => {
       /Пароль ВКонтакте не принимается/,
     );
     await expectAccess(watch.connectToken(owner.userId, owner.workspaceId, { token: "not-a-key" }), 400, /не ключ VK API/);
-    await expectAccess(watch.collectIdeas(owner.userId, owner.workspaceId, {}), 400, /Сначала ключ VK API/);
+    await expectAccess(watch.collectIdeas(owner.userId, owner.workspaceId, {}), 400, /активный проект/);
 
     await watch.connectToken(owner.userId, owner.workspaceId, { token: VK_TOKEN });
     await watch.addCommunity(owner.userId, owner.workspaceId, "https://vk.com/club10");
-    await expectAccess(watch.collectIdeas(owner.userId, owner.workspaceId, {}), 400, /Не удалось прочитать посты/);
+    await expectAccess(watch.collectIdeas(owner.userId, owner.workspaceId, {}), 400, /активный проект/);
+    await expectAccess(
+      watch.collectIdeas(owner.userId, owner.workspaceId, { projectId: owner.projectId }),
+      400,
+      /Не удалось прочитать посты/,
+    );
   });
 
   it("reads community posts and sends an idea to the AI agent for a new VK draft and visual", async () => {
     const owner = await registerOwner("watch-ok");
+    const activeProject = await projects.get(owner.userId, owner.workspaceId, owner.projectId);
     const leftover = await createMediaService(prisma, createLocalStorage(storageDir)).upload(
       owner.userId,
       owner.workspaceId,
@@ -216,6 +222,7 @@ describe("VK watch idea agent", () => {
     expect(collected.posts[0]?.text).toMatch(/специй/);
     expect(collected.request.kind).toBe(WATCH_IDEAS_KIND);
     expect(collected.request.items[0]).toMatch(/Специи/);
+    expect(provider.prompts.some((entry) => entry.includes(`сообщества «${activeProject.name}»`))).toBe(true);
 
     const post = await watch.applyIdea(owner.userId, owner.workspaceId, collected.request.id, 0, owner.projectId);
     expect(post.targets.map((target) => target.platform)).toEqual(["vk"]);
@@ -225,9 +232,11 @@ describe("VK watch idea agent", () => {
     expect(post.versions[0]?.body).toMatch(/стены ВК/);
     expect(post.media).toHaveLength(1);
     expect(post.media[0]?.mediaId).not.toBe(leftover.id);
-    expect(provider.prompts.some((entry) => entry.startsWith("post:vk:") && entry.includes(ideaToAgentPrompt(idea)))).toBe(
-      true,
-    );
+    expect(
+      provider.prompts.some(
+        (entry) => entry.startsWith("post:vk:") && entry.includes(ideaToAgentPrompt(idea, activeProject.name)),
+      ),
+    ).toBe(true);
     expect(provider.imagePrompts[0]).toContain("Специи на виду у всех");
     expect(await prisma.mediaAsset.count({ where: { workspaceId: owner.workspaceId } })).toBe(2);
   });
@@ -373,7 +382,7 @@ describe("VK watch idea agent", () => {
     const hexKey = "b".repeat(71);
     await watch.connectToken(owner.userId, owner.workspaceId, { token: hexKey });
     await watch.addCommunity(owner.userId, owner.workspaceId, "https://vk.com/club77");
-    const collected = await watch.collectIdeas(owner.userId, owner.workspaceId, {});
+    const collected = await watch.collectIdeas(owner.userId, owner.workspaceId, { projectId: owner.projectId });
     expect(collected.posts[0]?.text).toMatch(/специй/);
   });
 

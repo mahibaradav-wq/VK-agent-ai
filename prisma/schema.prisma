@@ -27,23 +27,23 @@ model User {
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
 
-  accounts            Account[]
-  sessions            Session[]
-  memberships         WorkspaceMember[]
-  passwordResetTokens PasswordResetToken[]
-  auditLogs           AuditLog[]
-  posts               Post[]
-  postVersions        PostVersion[]
-  mediaAssets         MediaAsset[]
-  publishJobs         PublishJob[]
-  aiRequests          AIRequest[]
-  invitationsSent     Invitation[]
-  comments            Comment[]
-  approvals           Approval[]
-  notifications       Notification[]
-  projectAccesses     ProjectAccess[]
-  platformAdmin       PlatformAdmin?
-  aiConnections       WorkspaceAiConnection[]
+  accounts               Account[]
+  sessions               Session[]
+  memberships            WorkspaceMember[]
+  passwordResetTokens    PasswordResetToken[]
+  auditLogs              AuditLog[]
+  posts                  Post[]
+  postVersions           PostVersion[]
+  mediaAssets            MediaAsset[]
+  publishJobs            PublishJob[]
+  aiRequests             AIRequest[]
+  invitationsSent        Invitation[]
+  comments               Comment[]
+  approvals              Approval[]
+  notifications          Notification[]
+  projectAccesses        ProjectAccess[]
+  platformAdmin          PlatformAdmin?
+  aiConnections          WorkspaceAiConnection[]
   vkWatchCredentials     VkWatchCredential[]
   shopPartnerCredentials ShopPartnerCredential[]
 }
@@ -93,35 +93,36 @@ model PasswordResetToken {
 }
 
 model Workspace {
-  id          String            @id @default(cuid())
-  name        String
-  createdAt   DateTime          @default(now())
-  updatedAt   DateTime          @updatedAt
-  members     WorkspaceMember[]
-  projects    Project[]
-  posts       Post[]
-  postTargets PostTarget[]
-  mediaAssets MediaAsset[]
-  schedules      Schedule[]
-  publishJobs    PublishJob[]
-  socialAccounts      SocialAccount[]
-  aiRequests          AIRequest[]
-  usageRecords        UsageRecord[]
-  analyticsSnapshots  AnalyticsSnapshot[]
-  invitations         Invitation[]
-  comments            Comment[]
-  approvals           Approval[]
-  notifications       Notification[]
-  projectAccesses     ProjectAccess[]
-  subscription        Subscription?
-  checkoutSessions    CheckoutSession[]
-  paymentEvents       PaymentEvent[]
-  aiConnections       WorkspaceAiConnection[]
-  vkWatchCommunities  VkWatchCommunity[]
-  vkWatchCredential   VkWatchCredential?
-  shopProducts            ShopProduct[]
-  shopPartnerCredentials  ShopPartnerCredential[]
-  aiOverageSettlements    AiOverageSettlement[]
+  id                     String                  @id @default(cuid())
+  name                   String
+  createdAt              DateTime                @default(now())
+  updatedAt              DateTime                @updatedAt
+  members                WorkspaceMember[]
+  projects               Project[]
+  posts                  Post[]
+  postTargets            PostTarget[]
+  mediaAssets            MediaAsset[]
+  schedules              Schedule[]
+  publishJobs            PublishJob[]
+  socialAccounts         SocialAccount[]
+  aiRequests             AIRequest[]
+  usageRecords           UsageRecord[]
+  analyticsSnapshots     AnalyticsSnapshot[]
+  invitations            Invitation[]
+  comments               Comment[]
+  approvals              Approval[]
+  notifications          Notification[]
+  projectAccesses        ProjectAccess[]
+  subscription           Subscription?
+  checkoutSessions       CheckoutSession[]
+  paymentEvents          PaymentEvent[]
+  aiConnections          WorkspaceAiConnection[]
+  vkWatchCommunities     VkWatchCommunity[]
+  vkWatchCredential      VkWatchCredential?
+  shopProducts           ShopProduct[]
+  shopPartnerCredentials ShopPartnerCredential[]
+  aiOverageSettlements   AiOverageSettlement[]
+  mediaCleanupJobs       MediaCleanupJob[]
 }
 
 model WorkspaceMember {
@@ -137,21 +138,21 @@ model WorkspaceMember {
 }
 
 model Project {
-  id          String    @id @default(cuid())
-  workspaceId String
-  name        String
-  description String?
-  color       String    @default("#cc7a2b")
-  archivedAt  DateTime?
-  createdAt   DateTime  @default(now())
-  updatedAt   DateTime  @updatedAt
-  workspace           Workspace            @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  posts               Post[]
-  socialAccounts      SocialAccount[]
-  analyticsSnapshots  AnalyticsSnapshot[]
-  projectAccesses     ProjectAccess[]
-  shopProducts            ShopProduct[]
-  shopPartnerCredentials  ShopPartnerCredential[]
+  id                     String                  @id @default(cuid())
+  workspaceId            String
+  name                   String
+  description            String?
+  color                  String                  @default("#cc7a2b")
+  archivedAt             DateTime?
+  createdAt              DateTime                @default(now())
+  updatedAt              DateTime                @updatedAt
+  workspace              Workspace               @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  posts                  Post[]
+  socialAccounts         SocialAccount[]
+  analyticsSnapshots     AnalyticsSnapshot[]
+  projectAccesses        ProjectAccess[]
+  shopProducts           ShopProduct[]
+  shopPartnerCredentials ShopPartnerCredential[]
 
   @@index([workspaceId, archivedAt])
 }
@@ -183,16 +184,16 @@ enum PostTargetStatus {
 }
 
 model Post {
-  id          String      @id @default(cuid())
+  id          String        @id @default(cuid())
   workspaceId String
   projectId   String
   authorId    String
-  status      PostStatus  @default(draft)
-  createdAt   DateTime    @default(now())
-  updatedAt   DateTime    @updatedAt
-  workspace   Workspace   @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  project     Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  author      User        @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  status      PostStatus    @default(draft)
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+  workspace   Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  project     Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  author      User          @relation(fields: [authorId], references: [id], onDelete: Cascade)
   versions    PostVersion[]
   targets     PostTarget[]
   media       PostMedia[]
@@ -206,14 +207,14 @@ model Post {
 }
 
 model PostVersion {
-  id           String    @id @default(cuid())
+  id           String       @id @default(cuid())
   postId       String
   number       Int
   title        String
-  body         String    @db.Text
-  variantsJson String    @default("{}") @db.Text
+  body         String       @db.Text
+  variantsJson String       @default("{}") @db.Text
   createdById  String
-  createdAt    DateTime  @default(now())
+  createdAt    DateTime     @default(now())
   supersededAt DateTime?
   post         Post         @relation(fields: [postId], references: [id], onDelete: Cascade)
   createdBy    User         @relation(fields: [createdById], references: [id], onDelete: Cascade)
@@ -224,12 +225,12 @@ model PostVersion {
 }
 
 model PostTarget {
-  id          String           @id @default(cuid())
-  postId      String
-  workspaceId String
-  platform    String
-  status      PostTargetStatus @default(draft)
-  externalId  String?
+  id              String           @id @default(cuid())
+  postId          String
+  workspaceId     String
+  platform        String
+  status          PostTargetStatus @default(draft)
+  externalId      String?
   lastError       String?          @db.Text
   socialAccountId String?
   createdAt       DateTime         @default(now())
@@ -293,23 +294,23 @@ enum SocialAccountStatus {
 }
 
 model SocialAccount {
-  id             String                  @id @default(cuid())
-  workspaceId    String
-  projectId      String?
-  platform       String
-  displayName    String
-  externalId     String                  @default("")
-  status         SocialAccountStatus     @default(requires_setup)
-  encryptedToken String?                 @db.Text
-  tokenExpiresAt DateTime?
-  lastError      String?                 @db.Text
-  createdAt      DateTime                @default(now())
-  updatedAt      DateTime                @updatedAt
-  workspace      Workspace               @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  project        Project?                @relation(fields: [projectId], references: [id], onDelete: SetNull)
-  capabilities        SocialAccountCapability[]
-  targets             PostTarget[]
-  analyticsSnapshots  AnalyticsSnapshot[]
+  id                 String                    @id @default(cuid())
+  workspaceId        String
+  projectId          String?
+  platform           String
+  displayName        String
+  externalId         String                    @default("")
+  status             SocialAccountStatus       @default(requires_setup)
+  encryptedToken     String?                   @db.Text
+  tokenExpiresAt     DateTime?
+  lastError          String?                   @db.Text
+  createdAt          DateTime                  @default(now())
+  updatedAt          DateTime                  @updatedAt
+  workspace          Workspace                 @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  project            Project?                  @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  capabilities       SocialAccountCapability[]
+  targets            PostTarget[]
+  analyticsSnapshots AnalyticsSnapshot[]
 
   @@index([workspaceId, platform, status])
 }
@@ -367,19 +368,19 @@ model PublishJob {
 }
 
 model PublishAttempt {
-  id            String              @id @default(cuid())
+  id            String             @id @default(cuid())
   jobId         String
   targetId      String
   platform      String
   kind          PublishAttemptKind
   attemptNumber Int
   errorCode     String?
-  errorMessage  String?             @db.Text
+  errorMessage  String?            @db.Text
   externalId    String?
-  startedAt     DateTime            @default(now())
+  startedAt     DateTime           @default(now())
   finishedAt    DateTime
-  job           PublishJob          @relation(fields: [jobId], references: [id], onDelete: Cascade)
-  target        PostTarget          @relation(fields: [targetId], references: [id], onDelete: Cascade)
+  job           PublishJob         @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  target        PostTarget         @relation(fields: [targetId], references: [id], onDelete: Cascade)
 
   @@unique([jobId, targetId, attemptNumber])
   @@index([targetId, startedAt])
@@ -431,17 +432,17 @@ model AIRequest {
 }
 
 model WorkspaceAiConnection {
-  id              String   @id @default(cuid())
+  id              String    @id @default(cuid())
   workspaceId     String
   provider        String
-  encryptedApiKey String   @db.Text
+  encryptedApiKey String    @db.Text
   model           String
-  imageModel      String   @default("")
-  status          String   @default("connected")
-  lastError       String?  @db.Text
+  imageModel      String    @default("")
+  status          String    @default("connected")
+  lastError       String?   @db.Text
   connectedById   String
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
   workspace       Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   connectedBy     User      @relation(fields: [connectedById], references: [id], onDelete: Cascade)
 
@@ -465,7 +466,7 @@ model UsageRecord {
 }
 
 model AnalyticsSnapshot {
-  id              String    @id @default(cuid())
+  id              String         @id @default(cuid())
   workspaceId     String
   projectId       String?
   socialAccountId String?
@@ -480,9 +481,9 @@ model AnalyticsSnapshot {
   engagement      Int?
   postsPublished  Int?
   rawPayload      Json
-  createdAt       DateTime  @default(now())
-  workspace       Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  project         Project?      @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  createdAt       DateTime       @default(now())
+  workspace       Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  project         Project?       @relation(fields: [projectId], references: [id], onDelete: SetNull)
   socialAccount   SocialAccount? @relation(fields: [socialAccountId], references: [id], onDelete: SetNull)
 
   @@index([workspaceId, periodStart, periodEnd])
@@ -536,15 +537,15 @@ model Comment {
 }
 
 model Approval {
-  id              String    @id @default(cuid())
+  id              String      @id @default(cuid())
   workspaceId     String
   postId          String
   postVersionId   String
   actorId         String
   status          String
   targetPlatforms String
-  note            String?   @db.Text
-  createdAt       DateTime  @default(now())
+  note            String?     @db.Text
+  createdAt       DateTime    @default(now())
   workspace       Workspace   @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   post            Post        @relation(fields: [postId], references: [id], onDelete: Cascade)
   postVersion     PostVersion @relation(fields: [postVersionId], references: [id], onDelete: Cascade)
@@ -587,23 +588,23 @@ enum CheckoutSessionStatus {
 }
 
 model Plan {
-  id             String   @id @default(cuid())
-  slug           String   @unique
+  id             String            @id @default(cuid())
+  slug           String            @unique
   name           String
   description    String
   priceAmount    Int
-  currency       String   @default("RUB")
-  interval       String   @default("month")
-  highlighted    Boolean  @default(false)
-  isFree         Boolean  @default(false)
+  currency       String            @default("RUB")
+  interval       String            @default("month")
+  highlighted    Boolean           @default(false)
+  isFree         Boolean           @default(false)
   aiGenerations  Int
   projects       Int
   socialAccounts Int
   members        Int
   postsPerMonth  Int
-  featuresJson   String   @db.Text
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  featuresJson   String            @db.Text
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
   subscriptions  Subscription[]
   checkouts      CheckoutSession[]
 }
@@ -646,7 +647,7 @@ model CheckoutSession {
 }
 
 model PaymentEvent {
-  id              String    @id @default(cuid())
+  id              String        @id @default(cuid())
   provider        String
   providerEventId String
   type            String
@@ -654,9 +655,9 @@ model PaymentEvent {
   subscriptionId  String?
   checkoutId      String?
   rawPayload      Json
-  processed       Boolean   @default(false)
+  processed       Boolean       @default(false)
   processedAt     DateTime?
-  createdAt       DateTime  @default(now())
+  createdAt       DateTime      @default(now())
   workspace       Workspace?    @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
   subscription    Subscription? @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
 
@@ -678,14 +679,14 @@ model PlatformAdmin {
 }
 
 model VkWatchCredential {
-  id             String   @id @default(cuid())
-  workspaceId    String   @unique
-  encryptedToken String   @db.Text
-  status         String   @default("connected")
-  lastError      String?  @db.Text
+  id             String    @id @default(cuid())
+  workspaceId    String    @unique
+  encryptedToken String    @db.Text
+  status         String    @default("connected")
+  lastError      String?   @db.Text
   connectedById  String
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
   workspace      Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   connectedBy    User      @relation(fields: [connectedById], references: [id], onDelete: Cascade)
 
@@ -693,17 +694,17 @@ model VkWatchCredential {
 }
 
 model VkWatchCommunity {
-  id            String    @id @default(cuid())
+  id            String            @id @default(cuid())
   workspaceId   String
   source        String
   screenName    String
-  externalId    String    @default("")
+  externalId    String            @default("")
   displayName   String
   lastFetchedAt DateTime?
-  lastError     String?   @db.Text
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
-  workspace     Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  lastError     String?           @db.Text
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+  workspace     Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   snapshots     VkWatchSnapshot[]
 
   @@unique([workspaceId, screenName])
@@ -711,10 +712,10 @@ model VkWatchCommunity {
 }
 
 model VkWatchSnapshot {
-  id          String   @id @default(cuid())
+  id          String           @id @default(cuid())
   communityId String
-  fetchedAt   DateTime @default(now())
-  postsJson   String   @db.Text
+  fetchedAt   DateTime         @default(now())
+  postsJson   String           @db.Text
   community   VkWatchCommunity @relation(fields: [communityId], references: [id], onDelete: Cascade)
 
   @@index([communityId, fetchedAt])
@@ -750,16 +751,16 @@ model ShopProduct {
 }
 
 model ShopPartnerCredential {
-  id             String   @id @default(cuid())
+  id             String    @id @default(cuid())
   workspaceId    String
   projectId      String
   shop           ShopKind
-  encryptedToken String   @db.Text
-  status         String   @default("connected")
-  lastError      String?  @db.Text
+  encryptedToken String    @db.Text
+  status         String    @default("connected")
+  lastError      String?   @db.Text
   connectedById  String
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
   workspace      Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   project        Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
   connectedBy    User      @relation(fields: [connectedById], references: [id], onDelete: Cascade)
@@ -785,4 +786,26 @@ model AiOverageSettlement {
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
 
   @@index([workspaceId, createdAt])
+}
+
+model MediaCleanupJob {
+  id             String    @id @default(cuid())
+  workspaceId    String
+  mediaAssetId   String?
+  storageKey     String
+  storageDriver  String
+  status         String    @default("pending")
+  leaseOwner     String?
+  processingAt   DateTime?
+  leaseUntil     DateTime?
+  storageDeleted Boolean   @default(false)
+  attempts       Int       @default(0)
+  deleteFence    Int       @default(0)
+  lastError      String?   @db.Text
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  workspace      Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, status, createdAt])
+  @@index([status, leaseUntil])
 }

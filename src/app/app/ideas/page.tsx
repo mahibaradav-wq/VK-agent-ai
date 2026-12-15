@@ -13,7 +13,7 @@ import { prisma } from "@/server/db/prisma";
 
 export const metadata = createPageMetadata({
   title: "Идеи",
-  description: "Темы по стенам сообществ этого проекта. Клик забирает идею в Студию.",
+  description: "Темы по стенам наблюдаемых сообществ клуба (ключ VK общий для рабочего пространства). Идеи привязаны к выбранному проекту.",
   path: "/app/ideas",
 });
 
@@ -53,6 +53,7 @@ export default async function IdeasPage() {
         <WatchBoard
           workspaceId={activeMembership.workspaceId}
           projectId={activeProject?.id}
+          projectName={activeProject?.name ?? "этого проекта"}
           canConnect={hasPermission(activeMembership.role, "social.connect")}
           canGenerate={hasPermission(activeMembership.role, "ai.generate")}
           canApply={hasPermission(activeMembership.role, "post.create")}

@@ -8,14 +8,56 @@ import { pathToFileURL } from "node:url";
 dns.setDefaultResultOrder("ipv4first");
 
 import { recoverPendingOverageSettlements, sanitizeDiagnosticError } from "@/modules/ai/paid-settlement";
+import { processPendingMediaCleanupJobs } from "@/modules/media/media-cleanup";
 import { createPublishService } from "@/modules/publishing/publish-service";
 import { PUBLISH_QUEUE_NAME } from "@/server/queue/bullmq-queue";
 import { prisma } from "@/server/db/prisma";
+import { storage } from "@/server/storage";
 import { assertAuthSecret, assertProductionCabinetGuards } from "@/server/security/secrets";
 
 const workerId = `${os.hostname()}:${process.pid}`;
 const redisUrl = process.env.REDIS_URL?.trim();
 const publishing = createPublishService(prisma);
+let mediaCleanupRun: Promise<void> | null = null;
+let mediaCleanupStopping = false;
+
+export function markMediaCleanupStopping() {
+  mediaCleanupStopping = true;
+}
+
+export function isMediaCleanupStopping() {
+  return mediaCleanupStopping;
+}
+
+export async function awaitMediaCleanupRecovery() {
+  const run = mediaCleanupRun;
+  if (run) {
+    await run;
+  }
+}
+
+// Not awaited by the tick: storage deletes have no client timeout, and a hung one must not hold
+// up publishing. One run at a time; anything interrupted is retried once its lease expires.
+export function startMediaCleanupRecovery() {
+  if (mediaCleanupStopping) {
+    return mediaCleanupRun ?? Promise.resolve();
+  }
+  if (mediaCleanupRun) return mediaCleanupRun;
+  const run = processPendingMediaCleanupJobs(prisma, storage)
+    .then((summary) => {
+      if (summary.pending > 0) {
+        console.error("[polka-worker] media cleanup incomplete", sanitizeDiagnosticError(JSON.stringify(summary)));
+      }
+    })
+    .catch((error: unknown) => {
+      console.error("[polka-worker] media cleanup recovery failed", sanitizeDiagnosticError(error));
+    })
+    .finally(() => {
+      if (mediaCleanupRun === run) mediaCleanupRun = null;
+    });
+  mediaCleanupRun = run;
+  return run;
+}
 
 export async function runWorkerTick(id = workerId) {
   await recoverPendingOverageSettlements(prisma)
@@ -27,6 +69,7 @@ export async function runWorkerTick(id = workerId) {
     .catch((error: unknown) => {
       console.error("[polka-worker] ai overage recovery failed", sanitizeDiagnosticError(error));
     });
+  void startMediaCleanupRecovery();
   await publishing.enqueueDueSchedules();
   await publishing.processDueJobs(id);
 }
@@ -34,6 +77,8 @@ export async function runWorkerTick(id = workerId) {
 export function createWorkerLoop(options: {
   runTick: () => Promise<void>;
   onTickError?: (error: unknown) => void;
+  onShutdownBegin?: () => void;
+  drainBackground?: () => Promise<void>;
   close?: () => Promise<void>;
   intervalMs?: number;
 }) {
@@ -82,8 +127,12 @@ export function createWorkerLoop(options: {
         timer = null;
       }
       shutdownPromise = (async () => {
+        options.onShutdownBegin?.();
         if (activeTick) {
           await activeTick;
+        }
+        if (options.drainBackground) {
+          await options.drainBackground();
         }
         await options.close?.();
       })();
@@ -106,6 +155,8 @@ export async function startWorkerLoop(options: {
   runTick: () => Promise<void>;
   onTickError?: (error: unknown) => void;
   onShutdownError?: (error: unknown) => void;
+  onShutdownBegin?: () => void;
+  drainBackground?: () => Promise<void>;
   close?: () => Promise<void>;
   intervalMs?: number;
   onSignal: (signal: "SIGINT" | "SIGTERM", handler: () => void) => void;
@@ -168,6 +219,8 @@ async function main() {
       console.error("[polka-worker] shutdown failed", sanitizeDiagnosticError(error));
       process.exit(1);
     },
+    onShutdownBegin: () => markMediaCleanupStopping(),
+    drainBackground: () => awaitMediaCleanupRecovery(),
     close: async () => {
       await bull?.close();
       await connection?.quit();

@@ -45,7 +45,15 @@ jobs:
           node-version: "22"
           cache: npm
       - name: Install ffmpeg and PostgreSQL client
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg postgresql-client
+        run: |
+          # GitHub ubuntu-24.04 images ship a Microsoft apt repo that often 403s on apt-get update.
+          for repo in /etc/apt/sources.list.d/*microsoft*; do
+            if [ -f "$repo" ]; then
+              sudo mv "$repo" "${repo}.disabled"
+            fi
+          done
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg postgresql-client
       - name: Shell syntax
         run: bash -n scripts/lib/vps-common.sh scripts/backup-vps.sh scripts/restore-vps.sh scripts/vps-up.sh scripts/vps-pull.sh scripts/vps-migrate.sh scripts/vps-rollback.sh scripts/tests/vps-ops.test.sh
       - name: Refuse VPS SSH in this workflow

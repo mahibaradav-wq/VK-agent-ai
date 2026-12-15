@@ -37,6 +37,7 @@ import {
 } from "@/modules/ai/paid-settlement";
 import { assertPaidAiAllowed, cabinetMonthlyAiLimit } from "@/server/ai/live-guard";
 import { createMediaService } from "@/modules/media/media-service";
+import { enqueueMediaCleanup, processMediaCleanup } from "@/modules/media/media-cleanup";
 import { defaultPublishPlatforms, parsePlatforms, parseStoredPlatforms } from "@/modules/posts/platforms";
 import { createPostService } from "@/modules/posts/post-service";
 import { copyForPlatform, parseVariants, type PlatformVariants } from "@/modules/posts/variants";
@@ -663,7 +664,11 @@ export function createAiService(
         videoSeconds?: string | number;
         shopProductId?: string;
       },
-    ) {
+    ): Promise<{
+      request: ReturnType<typeof toPublic>;
+      post: Awaited<ReturnType<typeof posts.get>>;
+      mediaId: string;
+    }> {
       await access.requirePermission(userId, workspaceId, "ai.generate");
       const prompt = input.prompt.trim();
       if (prompt.length < 3) {
@@ -733,6 +738,18 @@ export function createAiService(
         reserved: usageUnits,
         charged: 0,
       };
+      let createdPostId: string | undefined;
+      let aiRequestId: string | undefined;
+      let postOperationPersisted = false;
+      let settlementAttempted = false;
+      const uploadedMediaIds: string[] = [];
+      let shopProductRollback: {
+        id: string;
+        postId: string | null;
+        consumedAt: Date | null;
+        appliedPostId: string;
+        appliedConsumedAt: Date;
+      } | undefined;
 
       try {
         const variants: PlatformVariants = {};
@@ -748,14 +765,13 @@ export function createAiService(
           const next = await callWithFallback(
             workspaceId,
             "copy",
-            (item) =>
-              item.generate({
-                kind: "post",
-                prompt,
-                tone,
-                length: target === "telegram" ? "caption" : length,
-                platform: target,
-              }),
+            (item) => item.generate({
+              kind: "post",
+              prompt,
+              tone,
+              length: target === "telegram" ? "caption" : length,
+              platform: target,
+            }),
             { account, exhaustedMessage: exhausted, attemptUnits: MAX_POST_COMPLETION_CALLS },
           );
           await notePaidCalls(account, paidCallsFromResult(next, 1), exhausted);
@@ -764,6 +780,7 @@ export function createAiService(
             body: next.body.trim() || prompt,
           };
           generated = {
+            ...generated,
             title: next.title,
             body: next.body,
             provider: next.provider,
@@ -792,11 +809,10 @@ export function createAiService(
           const image = await callWithFallback(
             workspaceId,
             "image",
-            (item) =>
-              item.generateImage({
-                prompt: slideVisualPrompt(baseVisualPrompt, index, slideCount),
-                size: imageSizeForAspect(visualAspect),
-              }),
+            (item) => item.generateImage({
+              prompt: slideVisualPrompt(baseVisualPrompt, index, slideCount),
+              size: imageSizeForAspect(visualAspect),
+            }),
             { account, exhaustedMessage: exhausted, attemptUnits: 1 },
           );
           await notePaidCalls(account, paidCallsFromResult(image, 1), exhausted);
@@ -810,28 +826,29 @@ export function createAiService(
             seconds: videoSeconds,
             aspect: visualAspect,
           });
-          assets.push(
-            await media.upload(userId, workspaceId, {
-              filename: "agent-video.mp4",
-              declaredType: "video/mp4",
-              bytes: mp4,
-            }),
-          );
+          const uploaded = await media.upload(userId, workspaceId, {
+            filename: "agent-video.mp4",
+            declaredType: "video/mp4",
+            bytes: mp4,
+          });
+          uploadedMediaIds.push(uploaded.id);
+          assets.push(uploaded);
         } else {
           for (const [index, image] of frames.entries()) {
-            assets.push(
-              await media.upload(userId, workspaceId, {
-                filename: `agent-visual-${index + 1}.${extensionForMime(image.mimeType)}`,
-                declaredType: image.mimeType,
-                bytes: image.bytes,
-              }),
-            );
+            const uploaded = await media.upload(userId, workspaceId, {
+              filename: `agent-visual-${index + 1}.${extensionForMime(image.mimeType)}`,
+              declaredType: image.mimeType,
+              bytes: image.bytes,
+            });
+            uploadedMediaIds.push(uploaded.id);
+            assets.push(uploaded);
           }
         }
         const mediaIds = assets.map((asset) => asset.id);
         const coverId = mediaIds[0] ?? "";
 
         const created = await posts.create(userId, workspaceId, input.projectId, title);
+        createdPostId = created.id;
         await posts.saveDraft(userId, workspaceId, created.id, {
           title: title.slice(0, 180),
           body,
@@ -839,7 +856,7 @@ export function createAiService(
           variants,
           mediaIds,
         });
-        await posts.clearUnscheduledStudioCards(userId, workspaceId, input.projectId, created.id);
+
         const row = await db.aIRequest.create({
           data: {
             workspaceId,
@@ -859,15 +876,29 @@ export function createAiService(
             outputTokens: generated.outputTokens,
           },
         });
+        aiRequestId = row.id;
+
         if (input.shopProductId) {
           const product = await db.shopProduct.findUnique({ where: { id: input.shopProductId } });
           if (product && product.workspaceId === workspaceId && product.projectId === input.projectId) {
+            const appliedConsumedAt = product.consumedAt ?? new Date();
+            shopProductRollback = {
+              id: product.id,
+              postId: product.postId,
+              consumedAt: product.consumedAt,
+              appliedPostId: created.id,
+              appliedConsumedAt,
+            };
             await db.shopProduct.update({
               where: { id: product.id },
-              data: { postId: created.id, consumedAt: product.consumedAt ?? new Date() },
+              data: { postId: created.id, consumedAt: appliedConsumedAt },
             });
           }
         }
+
+        // Last writes before the post counts as persisted: compensation cannot restore cancelled
+        // Studio cards, and no audit may remain if a later step rolls the operation back.
+        await posts.clearUnscheduledStudioCards(userId, workspaceId, input.projectId, created.id);
 
         await db.auditLog.create({
           data: {
@@ -878,15 +909,95 @@ export function createAiService(
             details: `${row.id}:${mediaIds.join(",")}`,
           },
         });
-
+        postOperationPersisted = true;
+        settlementAttempted = true;
         await settlePaidAi(account);
+
         return {
           request: toPublic(row),
           post: await posts.get(userId, workspaceId, created.id),
           mediaId: coverId,
         };
       } catch (error) {
-        if (!(error instanceof PaidSettlementError)) {
+        if (!postOperationPersisted && !settlementAttempted && !(error instanceof PaidSettlementError)) {
+          if (shopProductRollback) {
+            try {
+              await db.shopProduct.updateMany({
+                where: {
+                  id: shopProductRollback.id,
+                  workspaceId,
+                  postId: shopProductRollback.appliedPostId,
+                  consumedAt: shopProductRollback.appliedConsumedAt,
+                },
+                data: { postId: shopProductRollback.postId, consumedAt: shopProductRollback.consumedAt },
+              });
+            } catch {
+              await db.auditLog.create({
+                data: { action: "COMPOSE_COMPENSATION_FAILED", entityType: "shopProduct", entityId: shopProductRollback.id,
+                  actorId: userId, details: "shop_product_rollback_failed" },
+              }).catch(() => undefined);
+            }
+          }
+
+          if (aiRequestId) {
+            try {
+              await db.aIRequest.deleteMany({ where: { id: aiRequestId, workspaceId } });
+            } catch {
+              await db.auditLog.create({
+                data: { action: "COMPOSE_COMPENSATION_FAILED", entityType: "aiRequest", entityId: aiRequestId,
+                  actorId: userId, details: "ai_request_cleanup_failed" },
+              }).catch(() => undefined);
+            }
+          }
+
+          if (createdPostId) {
+            try {
+              await db.post.deleteMany({
+                where: { id: createdPostId, workspaceId, projectId: input.projectId, status: "draft" },
+              });
+            } catch {
+              await db.auditLog.create({
+                data: { action: "COMPOSE_COMPENSATION_FAILED", entityType: "post", entityId: createdPostId,
+                  actorId: userId, details: "post_cleanup_failed" },
+              }).catch(() => undefined);
+            }
+          }
+
+          if (uploadedMediaIds.length) {
+            try {
+              const assets = await db.mediaAsset.findMany({
+                where: { id: { in: uploadedMediaIds }, workspaceId },
+                select: { id: true, storageKey: true, storageDriver: true },
+              });
+              for (const asset of assets) {
+                try {
+                  const job = await enqueueMediaCleanup(db, {
+                    workspaceId,
+                    mediaAssetId: asset.id,
+                    storageKey: asset.storageKey,
+                    storageDriver: asset.storageDriver,
+                  });
+                  const cleanup = await processMediaCleanup(db, storageDriver, job.id);
+                  if (cleanup.state !== "completed" && cleanup.state !== "cancelled") {
+                    throw new Error(`media_cleanup_${cleanup.state}`);
+                  }
+                } catch {
+                  await db.auditLog.create({
+                    data: { action: "COMPOSE_COMPENSATION_FAILED", entityType: "media", entityId: asset.id,
+                      actorId: userId, details: `media_cleanup_failed:${asset.storageKey}` },
+                  }).catch(() => undefined);
+                }
+              }
+            } catch {
+              await db.auditLog.create({
+                data: { action: "COMPOSE_COMPENSATION_FAILED", entityType: "media", entityId: createdPostId ?? "unknown",
+                  actorId: userId, details: "media_lookup_failed" },
+              }).catch(() => undefined);
+            }
+          }
+        }
+
+        if (!settlementAttempted && !(error instanceof PaidSettlementError)) {
           if (paidCallsFromError(error) > account.charged) {
             try {
               await notePaidCalls(account, paidCallsFromError(error) - account.charged, exhausted);
@@ -894,6 +1005,7 @@ export function createAiService(
               account.charged = Math.max(account.charged, paidCallsFromError(error));
             }
           }
+          settlementAttempted = true;
           await settlePaidAi(account, error);
         }
         throw error;
@@ -912,6 +1024,7 @@ export function createAiService(
         throw new AccessError(400, "Напишите, что поправить, минимум тремя символами.");
       }
       const post = await posts.get(userId, workspaceId, input.postId);
+      const previousMediaIds = post.media.map((item) => item.mediaId);
       if (["queued", "publishing", "published", "cancelled"].includes(post.status)) {
         throw new AccessError(403, "Нельзя править публикацию в текущем статусе.");
       }
@@ -919,6 +1032,7 @@ export function createAiService(
       if (!version) {
         throw new AccessError(400, "У карточки нет текста для правки.");
       }
+
       const rewriteText = input.rewrite !== "visual";
       const rewriteVisual = input.rewrite !== "text";
       const existingVideo = post.media.some((item) => item.media.mimeType === "video/mp4");
@@ -938,10 +1052,16 @@ export function createAiService(
         reserved,
         charged: 0,
       };
+
+      const uploadedReviseMediaIds: string[] = [];
+      let reviseDraftSaved = false;
+      let reviseSettlementAttempted = false;
+
       try {
         let title = version.title;
         let body = version.body;
         const variants: PlatformVariants = {};
+
         if (rewriteText) {
           const copy = await providerFor(workspaceId, "copy");
           if (!copy.ready) {
@@ -952,14 +1072,13 @@ export function createAiService(
             const generated = await callWithFallback(
               workspaceId,
               "copy",
-              (item) =>
-                item.generate({
-                  kind: "post",
-                  prompt: `Текущий заголовок: ${current.title}\nТекущий текст:\n${current.body}\n\nПравка от автора: ${comment}`,
-                  tone: "friendly",
-                  length: target === "telegram" ? "caption" : "medium",
-                  platform: target,
-                }),
+              (item) => item.generate({
+                kind: "post",
+                prompt: `Текущий заголовок: ${current.title}\nТекущий текст:\n${current.body}\n\nПравка от автора: ${comment}`,
+                tone: "friendly",
+                length: target === "telegram" ? "caption" : "medium",
+                platform: target,
+              }),
               { account, exhaustedMessage: exhausted, attemptUnits: MAX_POST_COMPLETION_CALLS },
             );
             await notePaidCalls(account, paidCallsFromResult(generated, 1), exhausted);
@@ -972,6 +1091,7 @@ export function createAiService(
           title = primary?.title || title;
           body = primary?.body || body;
         }
+
         const mediaIds = post.media.map((item) => item.mediaId);
         if (rewriteVisual) {
           const imageProvider = await providerFor(workspaceId, "image");
@@ -981,6 +1101,7 @@ export function createAiService(
           if (!storageDriver.ready) {
             throw new AccessError(400, storageDriver.setupMessage ?? "Хранилище не настроено.");
           }
+
           const visualKind = existingVideo ? "video" : slideCount > 1 ? "carousel" : "image";
           const visualAspect = existingVideo ? "9:16" : "4:5";
           const baseVisualPrompt = prepareVisualPrompt({
@@ -990,21 +1111,22 @@ export function createAiService(
             title,
             body,
           });
+
           const frames = [];
           for (let index = 0; index < slideCount; index += 1) {
             const frame = await callWithFallback(
               workspaceId,
               "image",
-              (item) =>
-                item.generateImage({
-                  prompt: slideVisualPrompt(baseVisualPrompt, index, slideCount),
-                  size: imageSizeForAspect(visualAspect),
-                }),
+              (item) => item.generateImage({
+                prompt: slideVisualPrompt(baseVisualPrompt, index, slideCount),
+                size: imageSizeForAspect(visualAspect),
+              }),
               { account, exhaustedMessage: exhausted, attemptUnits: 1 },
             );
             await notePaidCalls(account, paidCallsFromResult(frame, 1), exhausted);
             frames.push(frame);
           }
+
           const assets = [];
           if (existingVideo) {
             const mp4 = await encodeSlideshowMp4({
@@ -1012,46 +1134,95 @@ export function createAiService(
               seconds: defaultVideoSeconds,
               aspect: visualAspect,
             });
-            assets.push(
-              await media.upload(userId, workspaceId, {
-                filename: "studio-video.mp4",
-                declaredType: "video/mp4",
-                bytes: mp4,
-              }),
-            );
+            const uploaded = await media.upload(userId, workspaceId, {
+              filename: "studio-video.mp4",
+              declaredType: "video/mp4",
+              bytes: mp4,
+            });
+            uploadedReviseMediaIds.push(uploaded.id);
+            assets.push(uploaded);
           } else {
             for (const [index, image] of frames.entries()) {
-              assets.push(
-                await media.upload(userId, workspaceId, {
-                  filename: `studio-visual-${index + 1}.${extensionForMime(image.mimeType)}`,
-                  declaredType: image.mimeType,
-                  bytes: image.bytes,
-                }),
-              );
+              const uploaded = await media.upload(userId, workspaceId, {
+                filename: `studio-visual-${index + 1}.${extensionForMime(image.mimeType)}`,
+                declaredType: image.mimeType,
+                bytes: image.bytes,
+              });
+              uploadedReviseMediaIds.push(uploaded.id);
+              assets.push(uploaded);
             }
           }
           mediaIds.splice(0, mediaIds.length, ...assets.map((asset) => asset.id));
         }
+
         await posts.saveDraft(userId, workspaceId, post.id, {
           title: title.slice(0, 180),
           body,
           platforms,
           variants: rewriteText ? variants : parseVariants(version.variantsJson),
           mediaIds,
+          supplementalAudits: [{ action: "REVISE_STUDIO_CARD", details: input.rewrite }],
         });
-        await db.auditLog.create({
-          data: {
-            action: "REVISE_STUDIO_CARD",
-            entityType: "post",
-            entityId: post.id,
-            actorId: userId,
-            details: input.rewrite,
-          },
-        });
+        reviseDraftSaved = true;
+
+        if (rewriteVisual) {
+          const detached = previousMediaIds.filter((mediaId) => !mediaIds.includes(mediaId));
+          for (const mediaId of detached) {
+            if ((await db.postMedia.count({ where: { mediaId } })) > 0) {
+              continue;
+            }
+            const asset = await db.mediaAsset.findUnique({ where: { id: mediaId } });
+            if (!asset || asset.workspaceId !== workspaceId) {
+              continue;
+            }
+            const job = await enqueueMediaCleanup(db, {
+              workspaceId,
+              mediaAssetId: asset.id,
+              storageKey: asset.storageKey,
+              storageDriver: asset.storageDriver,
+            });
+            const cleanup = await processMediaCleanup(db, storageDriver, job.id);
+            if (cleanup.state !== "completed" && cleanup.state !== "cancelled") {
+              throw new Error(`media_cleanup_${cleanup.state}`);
+            }
+          }
+        }
+
+        reviseSettlementAttempted = true;
         await settlePaidAi(account);
         return posts.get(userId, workspaceId, post.id);
       } catch (error) {
-        if (!(error instanceof PaidSettlementError)) {
+        if (!reviseDraftSaved && uploadedReviseMediaIds.length) {
+          try {
+            const assets = await db.mediaAsset.findMany({
+              where: { id: { in: uploadedReviseMediaIds }, workspaceId },
+              select: { id: true, storageKey: true, storageDriver: true },
+            });
+            for (const asset of assets) {
+              try {
+                const job = await enqueueMediaCleanup(db, {
+                  workspaceId,
+                  mediaAssetId: asset.id,
+                  storageKey: asset.storageKey,
+                  storageDriver: asset.storageDriver,
+                });
+                const cleanup = await processMediaCleanup(db, storageDriver, job.id);
+                if (cleanup.state !== "completed" && cleanup.state !== "cancelled") {
+                  throw new Error(`media_cleanup_${cleanup.state}`);
+                }
+              } catch {
+                await db.auditLog.create({
+                  data: { action: "REVISE_COMPENSATION_FAILED", entityType: "media", entityId: asset.id,
+                    actorId: userId, details: `media_cleanup_failed:${asset.storageKey}` },
+                }).catch(() => undefined);
+              }
+            }
+          } catch {
+            // Preserve the original revision error; cleanup is not allowed to mask it.
+          }
+        }
+
+        if (!(error instanceof PaidSettlementError) && !reviseSettlementAttempted) {
           if (paidCallsFromError(error) > account.charged) {
             try {
               await notePaidCalls(account, paidCallsFromError(error) - account.charged, exhausted);
@@ -1059,6 +1230,7 @@ export function createAiService(
               account.charged = Math.max(account.charged, paidCallsFromError(error));
             }
           }
+          reviseSettlementAttempted = true;
           await settlePaidAi(account, error);
         }
         throw error;

@@ -215,4 +215,18 @@ describe("post editor and media library", () => {
       /требуется настройка интеграции/,
     );
   });
+
+  it("does not clear scheduled or queued cards during Studio cleanup", async () => {
+    const owner = await registerOwner("studio-race-safe");
+    const scheduled = await posts.create(owner.userId, owner.workspaceId, owner.projectId, "Scheduled race");
+    await prisma.post.update({ where: { id: scheduled.id }, data: { status: "scheduled" } });
+
+    const queued = await posts.create(owner.userId, owner.workspaceId, owner.projectId, "Queued race");
+    await prisma.post.update({ where: { id: queued.id }, data: { status: "queued" } });
+
+    const cleared = await posts.clearUnscheduledStudioCards(owner.userId, owner.workspaceId, owner.projectId);
+    expect(cleared).toBe(0);
+    expect((await prisma.post.findUniqueOrThrow({ where: { id: scheduled.id } })).status).toBe("scheduled");
+    expect((await prisma.post.findUniqueOrThrow({ where: { id: queued.id } })).status).toBe("queued");
+  });
 });

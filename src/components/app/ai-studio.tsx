@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useEffect, useState } from "react";
+import { useActionState, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import { VisualStudio } from "@/components/app/visual-studio";
@@ -135,6 +135,7 @@ export function AiStudio({
 }) {
   const router = useRouter();
   const [agentState, agentAction, agentPending] = useActionState(composeAgentPost, idle);
+  const submitGuard = useRef(false);
   const [visualLive, setVisualLive] = useState(true);
   const [selected, setSelected] = useState<string[]>(
     defaultPlatform === "vk" || defaultPlatform === "telegram" ? [defaultPlatform] : ["telegram", "vk"],
@@ -166,6 +167,12 @@ export function AiStudio({
       node.focus();
     }
   }, [defaultPrompt]);
+
+  useEffect(() => {
+    if (!agentPending) {
+      submitGuard.current = false;
+    }
+  }, [agentPending]);
 
   return (
     <div className="grid gap-6">
@@ -207,7 +214,17 @@ export function AiStudio({
             пост с визуалом».
           </StatusBanner>
         ) : null}
-        <form action={agentAction} className="grid gap-4">
+        <form
+          action={agentAction}
+          className="grid gap-4"
+          onSubmit={(event) => {
+            if (submitGuard.current) {
+              event.preventDefault();
+              return;
+            }
+            submitGuard.current = true;
+          }}
+        >
           <input type="hidden" name="workspaceId" value={workspaceId} />
           {projectId ? <input type="hidden" name="projectId" value={projectId} /> : null}
           {shopProductId ? <input type="hidden" name="shopProductId" value={shopProductId} /> : null}
