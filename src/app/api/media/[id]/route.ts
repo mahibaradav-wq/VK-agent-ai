@@ -21,7 +21,9 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
   }
 
   try {
-    const file = await createMediaService(prisma, storage).readFile(session.user.id, media.workspaceId, media.id);
+    const service = createMediaService(prisma, storage);
+    const bound = await service.assertReadable(session.user.id, media.workspaceId, media.id);
+    const file = await service.readFile(session.user.id, bound.workspaceId, bound.projectId, bound.id);
     const download = new URL(request.url).searchParams.get("download") === "1";
     const filename = encodeURIComponent(file.media.originalName);
     return new Response(Buffer.from(file.bytes), {

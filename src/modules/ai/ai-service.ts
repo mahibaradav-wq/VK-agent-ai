@@ -811,7 +811,7 @@ export function createAiService(
             aspect: visualAspect,
           });
           assets.push(
-            await media.upload(userId, workspaceId, {
+            await media.upload(userId, workspaceId, input.projectId, {
               filename: "agent-video.mp4",
               declaredType: "video/mp4",
               bytes: mp4,
@@ -820,7 +820,7 @@ export function createAiService(
         } else {
           for (const [index, image] of frames.entries()) {
             assets.push(
-              await media.upload(userId, workspaceId, {
+              await media.upload(userId, workspaceId, input.projectId, {
                 filename: `agent-visual-${index + 1}.${extensionForMime(image.mimeType)}`,
                 declaredType: image.mimeType,
                 bytes: image.bytes,
@@ -1013,7 +1013,7 @@ export function createAiService(
               aspect: visualAspect,
             });
             assets.push(
-              await media.upload(userId, workspaceId, {
+              await media.upload(userId, workspaceId, post.projectId, {
                 filename: "studio-video.mp4",
                 declaredType: "video/mp4",
                 bytes: mp4,
@@ -1022,7 +1022,7 @@ export function createAiService(
           } else {
             for (const [index, image] of frames.entries()) {
               assets.push(
-                await media.upload(userId, workspaceId, {
+                await media.upload(userId, workspaceId, post.projectId, {
                   filename: `studio-visual-${index + 1}.${extensionForMime(image.mimeType)}`,
                   declaredType: image.mimeType,
                   bytes: image.bytes,
