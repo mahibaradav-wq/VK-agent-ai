@@ -1,20 +1,68 @@
--- Project isolation: scope VK Watch and MediaAsset per project (backfill from legacy workspace rows).
+-- Project isolation: scope VK Watch and MediaAsset per project (backfill all rows per workspace).
 
-ALTER TABLE "VkWatchCredential" ADD COLUMN "projectId" TEXT;
+-- Abort before any DDL if a workspace with legacy rows has no active project.
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1
+    FROM "VkWatchCredential" AS c
+    WHERE NOT EXISTS (
+      SELECT 1
+      FROM "Project" AS p
+      WHERE p."workspaceId" = c."workspaceId"
+        AND p."archivedAt" IS NULL
+    )
+  ) THEN
+    RAISE EXCEPTION 'project_isolation_migration: VkWatchCredential exists for a workspace with no active project';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1
+    FROM "VkWatchCommunity" AS c
+    WHERE NOT EXISTS (
+      SELECT 1
+      FROM "Project" AS p
+      WHERE p."workspaceId" = c."workspaceId"
+        AND p."archivedAt" IS NULL
+    )
+  ) THEN
+    RAISE EXCEPTION 'project_isolation_migration: VkWatchCommunity exists for a workspace with no active project';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1
+    FROM "MediaAsset" AS m
+    WHERE NOT EXISTS (
+      SELECT 1
+      FROM "Project" AS p
+      WHERE p."workspaceId" = m."workspaceId"
+        AND p."archivedAt" IS NULL
+    )
+  ) THEN
+    RAISE EXCEPTION 'project_isolation_migration: MediaAsset exists for a workspace with no active project';
+  END IF;
+END $$;
+
+ALTER TABLE "VkWatchCredential" ADD COLUMN IF NOT EXISTS "projectId" TEXT;
 
 UPDATE "VkWatchCredential" AS c
-SET "projectId" = sub."projectId"
+SET "projectId" = pick."projectId"
 FROM (
-  SELECT DISTINCT ON (c2."workspaceId")
-    c2.id AS credential_id,
+  SELECT DISTINCT ON (p."workspaceId")
+    p."workspaceId",
     p.id AS "projectId"
-  FROM "VkWatchCredential" AS c2
-  INNER JOIN "Project" AS p ON p."workspaceId" = c2."workspaceId" AND p."archivedAt" IS NULL
-  ORDER BY c2."workspaceId", p."createdAt" ASC, p.id ASC
-) AS sub
-WHERE c.id = sub.credential_id;
+  FROM "Project" AS p
+  WHERE p."archivedAt" IS NULL
+  ORDER BY p."workspaceId", p."createdAt" ASC, p.id ASC
+) AS pick
+WHERE c."workspaceId" = pick."workspaceId";
 
-DELETE FROM "VkWatchCredential" WHERE "projectId" IS NULL;
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM "VkWatchCredential" WHERE "projectId" IS NULL) THEN
+    RAISE EXCEPTION 'project_isolation_migration: VkWatchCredential row without projectId after backfill';
+  END IF;
+END $$;
 
 ALTER TABLE "VkWatchCredential" ALTER COLUMN "projectId" SET NOT NULL;
 
@@ -25,27 +73,35 @@ DROP INDEX IF EXISTS "VkWatchCredential_workspaceId_key";
 CREATE UNIQUE INDEX "VkWatchCredential_workspaceId_projectId_key"
   ON "VkWatchCredential" ("workspaceId", "projectId");
 
-CREATE INDEX "VkWatchCredential_projectId_idx" ON "VkWatchCredential" ("projectId");
+CREATE INDEX IF NOT EXISTS "VkWatchCredential_projectId_idx" ON "VkWatchCredential" ("projectId");
+
+ALTER TABLE "VkWatchCredential"
+  DROP CONSTRAINT IF EXISTS "VkWatchCredential_projectId_fkey";
 
 ALTER TABLE "VkWatchCredential"
   ADD CONSTRAINT "VkWatchCredential_projectId_fkey"
   FOREIGN KEY ("projectId") REFERENCES "Project"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
-ALTER TABLE "VkWatchCommunity" ADD COLUMN "projectId" TEXT;
+ALTER TABLE "VkWatchCommunity" ADD COLUMN IF NOT EXISTS "projectId" TEXT;
 
 UPDATE "VkWatchCommunity" AS comm
-SET "projectId" = sub."projectId"
+SET "projectId" = pick."projectId"
 FROM (
-  SELECT DISTINCT ON (c."workspaceId")
-    c.id AS community_id,
+  SELECT DISTINCT ON (p."workspaceId")
+    p."workspaceId",
     p.id AS "projectId"
-  FROM "VkWatchCommunity" AS c
-  INNER JOIN "Project" AS p ON p."workspaceId" = c."workspaceId" AND p."archivedAt" IS NULL
-  ORDER BY c."workspaceId", p."createdAt" ASC, p.id ASC
-) AS sub
-WHERE comm.id = sub.community_id;
+  FROM "Project" AS p
+  WHERE p."archivedAt" IS NULL
+  ORDER BY p."workspaceId", p."createdAt" ASC, p.id ASC
+) AS pick
+WHERE comm."workspaceId" = pick."workspaceId";
 
-DELETE FROM "VkWatchCommunity" WHERE "projectId" IS NULL;
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM "VkWatchCommunity" WHERE "projectId" IS NULL) THEN
+    RAISE EXCEPTION 'project_isolation_migration: VkWatchCommunity row without projectId after backfill';
+  END IF;
+END $$;
 
 ALTER TABLE "VkWatchCommunity" ALTER COLUMN "projectId" SET NOT NULL;
 
@@ -56,28 +112,39 @@ CREATE UNIQUE INDEX "VkWatchCommunity_workspaceId_projectId_screenName_key"
   ON "VkWatchCommunity" ("workspaceId", "projectId", "screenName");
 
 ALTER TABLE "VkWatchCommunity"
+  DROP CONSTRAINT IF EXISTS "VkWatchCommunity_projectId_fkey";
+
+ALTER TABLE "VkWatchCommunity"
   ADD CONSTRAINT "VkWatchCommunity_projectId_fkey"
   FOREIGN KEY ("projectId") REFERENCES "Project"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
-CREATE INDEX "VkWatchCommunity_projectId_createdAt_idx" ON "VkWatchCommunity" ("projectId", "createdAt");
+CREATE INDEX IF NOT EXISTS "VkWatchCommunity_projectId_createdAt_idx" ON "VkWatchCommunity" ("projectId", "createdAt");
 
-ALTER TABLE "MediaAsset" ADD COLUMN "projectId" TEXT;
+ALTER TABLE "MediaAsset" ADD COLUMN IF NOT EXISTS "projectId" TEXT;
 
 UPDATE "MediaAsset" AS m
-SET "projectId" = sub."projectId"
+SET "projectId" = pick."projectId"
 FROM (
-  SELECT DISTINCT ON (m2."workspaceId")
-    m2.id AS media_id,
+  SELECT DISTINCT ON (p."workspaceId")
+    p."workspaceId",
     p.id AS "projectId"
-  FROM "MediaAsset" AS m2
-  INNER JOIN "Project" AS p ON p."workspaceId" = m2."workspaceId" AND p."archivedAt" IS NULL
-  ORDER BY m2."workspaceId", p."createdAt" ASC, p.id ASC
-) AS sub
-WHERE m.id = sub.media_id;
+  FROM "Project" AS p
+  WHERE p."archivedAt" IS NULL
+  ORDER BY p."workspaceId", p."createdAt" ASC, p.id ASC
+) AS pick
+WHERE m."workspaceId" = pick."workspaceId";
 
-DELETE FROM "MediaAsset" WHERE "projectId" IS NULL;
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM "MediaAsset" WHERE "projectId" IS NULL) THEN
+    RAISE EXCEPTION 'project_isolation_migration: MediaAsset row without projectId after backfill';
+  END IF;
+END $$;
 
 ALTER TABLE "MediaAsset" ALTER COLUMN "projectId" SET NOT NULL;
+
+ALTER TABLE "MediaAsset"
+  DROP CONSTRAINT IF EXISTS "MediaAsset_projectId_fkey";
 
 ALTER TABLE "MediaAsset"
   ADD CONSTRAINT "MediaAsset_projectId_fkey"
