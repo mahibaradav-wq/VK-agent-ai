@@ -34,8 +34,12 @@ export default async function IdeasPage() {
     await posts.collapseStudioPile(session.user.id, activeMembership.workspaceId, activeProject.id);
   }
   const [credential, communities, ideas, aiStatus, studioCards] = await Promise.all([
-    watch.credential(session.user.id, activeMembership.workspaceId),
-    watch.listCommunities(session.user.id, activeMembership.workspaceId),
+    activeProject
+      ? watch.credential(session.user.id, activeMembership.workspaceId, activeProject.id)
+      : Promise.resolve({ connected: false, status: "requires_setup", lastError: null }),
+    activeProject
+      ? watch.listCommunities(session.user.id, activeMembership.workspaceId, activeProject.id)
+      : Promise.resolve([]),
     watch.listIdeas(session.user.id, activeMembership.workspaceId, activeProject?.id ?? null),
     createAiService(prisma).workspaceStatus(session.user.id, activeMembership.workspaceId),
     posts.listStudioCards(session.user.id, activeMembership.workspaceId, activeProject?.id),

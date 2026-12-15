@@ -182,6 +182,7 @@ export function WatchBoard({
                       {canGenerate ? (
                         <form action={dismissWatchIdea}>
                           <input type="hidden" name="workspaceId" value={workspaceId} />
+                          {projectId ? <input type="hidden" name="projectId" value={projectId} /> : null}
                           <input type="hidden" name="requestId" value={batch.id} />
                           <input type="hidden" name="itemIndex" value={String(index)} />
                           <Button type="submit" variant="ghost">
@@ -248,6 +249,7 @@ export function WatchBoard({
                 {canGenerate ? (
                   <form action={removeAction}>
                     <input type="hidden" name="workspaceId" value={workspaceId} />
+                    {projectId ? <input type="hidden" name="projectId" value={projectId} /> : null}
                     <input type="hidden" name="communityId" value={community.id} />
                     <Button type="submit" variant="ghost" disabled={removePending}>
                       Убрать
@@ -261,6 +263,7 @@ export function WatchBoard({
         {canGenerate ? (
           <form action={addAction} className="grid gap-3">
             <input type="hidden" name="workspaceId" value={workspaceId} />
+            {projectId ? <input type="hidden" name="projectId" value={projectId} /> : null}
             <label className="grid gap-2 text-sm font-medium text-ink">
               Ссылка или имя
               <input

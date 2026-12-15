@@ -314,6 +314,9 @@ export function createPostService(db: PrismaClient) {
 
       for (const asset of media) {
         assertWorkspaceBound(workspaceId, asset, "Медиафайл");
+        if (asset.projectId !== post.projectId) {
+          throw new AccessError(403, "Медиафайл принадлежит другому проекту.");
+        }
       }
 
       const active = currentVersion(post);

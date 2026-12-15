@@ -1,6 +1,11 @@
 import type { PrismaClient } from "@prisma/client";
 
-import { AccessError, assertActiveProject, assertWorkspaceBound } from "@/modules/access/permissions";
+import {
+  AccessError,
+  assertActiveProject,
+  assertProjectResource,
+  assertWorkspaceBound,
+} from "@/modules/access/permissions";
 import { createAccessService } from "@/modules/access/access-service";
 import { createAiService, type PublicAiRequest } from "@/modules/ai/ai-service";
 import { parseVkCommunitySource } from "@/modules/watch/parse";
@@ -128,8 +133,17 @@ export function createWatchService(
   const now = options?.now ?? (() => new Date());
   const paceVk = !options?.vk;
 
-  async function requireToken(workspaceId: string) {
-    const row = await db.vkWatchCredential.findUnique({ where: { workspaceId } });
+  async function requireProject(workspaceId: string, projectId: string) {
+    const project = await db.project.findUnique({ where: { id: projectId } });
+    assertActiveProject(workspaceId, project);
+    return project;
+  }
+
+  async function requireToken(workspaceId: string, projectId: string) {
+    await requireProject(workspaceId, projectId);
+    const row = await db.vkWatchCredential.findUnique({
+      where: { workspaceId_projectId: { workspaceId, projectId } },
+    });
     if (!row?.encryptedToken) {
       throw new AccessError(
         400,
@@ -218,9 +232,12 @@ export function createWatchService(
   }
 
   return {
-    async credential(userId: string, workspaceId: string): Promise<PublicWatchCredential> {
+    async credential(userId: string, workspaceId: string, projectId: string): Promise<PublicWatchCredential> {
       await access.requirePermission(userId, workspaceId, "ai.view");
-      const row = await db.vkWatchCredential.findUnique({ where: { workspaceId } });
+      await requireProject(workspaceId, projectId);
+      const row = await db.vkWatchCredential.findUnique({
+        where: { workspaceId_projectId: { workspaceId, projectId } },
+      });
       return {
         connected: Boolean(row?.encryptedToken),
         status: row?.status ?? "requires_setup",
@@ -228,10 +245,11 @@ export function createWatchService(
       };
     },
 
-    async listCommunities(userId: string, workspaceId: string) {
+    async listCommunities(userId: string, workspaceId: string, projectId: string) {
       await access.requirePermission(userId, workspaceId, "ai.view");
+      await requireProject(workspaceId, projectId);
       const rows = await db.vkWatchCommunity.findMany({
-        where: { workspaceId },
+        where: { workspaceId, projectId },
         orderBy: { createdAt: "desc" },
       });
       return rows.map(toPublicCommunity);
@@ -240,9 +258,11 @@ export function createWatchService(
     async connectToken(
       userId: string,
       workspaceId: string,
+      projectId: string,
       input: { token: string; password?: string; vkPassword?: string },
     ) {
       await access.requirePermission(userId, workspaceId, "social.connect");
+      await requireProject(workspaceId, projectId);
       rejectPassword(input);
       const token = input.token.trim();
       if (!isVkAccessToken(token)) {
@@ -260,9 +280,10 @@ export function createWatchService(
       }
       const encryptedToken = encryptToken(token);
       const saved = await db.vkWatchCredential.upsert({
-        where: { workspaceId },
+        where: { workspaceId_projectId: { workspaceId, projectId } },
         create: {
           workspaceId,
+          projectId,
           encryptedToken,
           status: "connected",
           lastError: probe.ok ? null : describeVkApiError(probe),
@@ -287,9 +308,10 @@ export function createWatchService(
       return { connected: true, status: saved.status, lastError: saved.lastError };
     },
 
-    async disconnectToken(userId: string, workspaceId: string) {
+    async disconnectToken(userId: string, workspaceId: string, projectId: string) {
       await access.requirePermission(userId, workspaceId, "social.connect");
-      await db.vkWatchCredential.deleteMany({ where: { workspaceId } });
+      await requireProject(workspaceId, projectId);
+      await db.vkWatchCredential.deleteMany({ where: { workspaceId, projectId } });
       await db.auditLog.create({
         data: {
           action: "DISCONNECT_VK_WATCH",
@@ -301,14 +323,15 @@ export function createWatchService(
       });
     },
 
-    async addCommunity(userId: string, workspaceId: string, raw: string) {
+    async addCommunity(userId: string, workspaceId: string, projectId: string, raw: string) {
       await access.requirePermission(userId, workspaceId, "ai.generate");
+      await requireProject(workspaceId, projectId);
       const parsed = parseVkCommunitySource(raw);
-      const existingCount = await db.vkWatchCommunity.count({ where: { workspaceId } });
+      const existingCount = await db.vkWatchCommunity.count({ where: { workspaceId, projectId } });
       if (existingCount >= MAX_COMMUNITIES) {
         throw new AccessError(400, `Можно смотреть не больше ${MAX_COMMUNITIES} сообществ.`);
       }
-      const { token } = await requireToken(workspaceId);
+      const { token } = await requireToken(workspaceId, projectId);
       const resolved = await resolveCommunity(token, parsed.screenName);
       const externalId = String(resolved.object_id);
       const ownerId = wallOwnerId(externalId);
@@ -323,6 +346,7 @@ export function createWatchService(
         const created = await db.vkWatchCommunity.create({
           data: {
             workspaceId,
+            projectId,
             source: parsed.source,
             screenName: parsed.screenName,
             externalId,
@@ -349,12 +373,12 @@ export function createWatchService(
       }
     },
 
-    async addRecommended(userId: string, workspaceId: string) {
+    async addRecommended(userId: string, workspaceId: string, projectId: string) {
       const added: PublicWatchCommunity[] = [];
       const skipped: { source: string; message: string }[] = [];
       for (const item of RECOMMENDED_WATCH_COMMUNITIES) {
         try {
-          added.push(await this.addCommunity(userId, workspaceId, item.source));
+          added.push(await this.addCommunity(userId, workspaceId, projectId, item.source));
           if (paceVk) {
             await new Promise((resolve) => setTimeout(resolve, 350));
           }
@@ -368,27 +392,28 @@ export function createWatchService(
       return { added, skipped };
     },
 
-    async removeCommunity(userId: string, workspaceId: string, communityId: string) {
+    async removeCommunity(userId: string, workspaceId: string, projectId: string, communityId: string) {
       await access.requirePermission(userId, workspaceId, "ai.generate");
       const row = await db.vkWatchCommunity.findUnique({ where: { id: communityId } });
-      assertWorkspaceBound(workspaceId, row, "Сообщество");
+      assertProjectResource(workspaceId, projectId, row, "Сообщество");
       await db.vkWatchCommunity.delete({ where: { id: communityId } });
     },
 
     async collectIdeas(
       userId: string,
       workspaceId: string,
-      input: { brief?: string; projectId?: string },
+      input: { brief?: string; projectId: string },
     ): Promise<{ request: PublicAiRequest; posts: WatchedPost[] }> {
       await access.requirePermission(userId, workspaceId, "ai.generate");
       const projectId = input.projectId?.trim();
       if (!projectId) {
         throw new AccessError(400, "Сначала выберите активный проект.");
       }
-      const project = await db.project.findUnique({ where: { id: projectId } });
-      assertActiveProject(workspaceId, project);
-      const { token } = await requireToken(workspaceId);
-      const communities = await db.vkWatchCommunity.findMany({ where: { workspaceId } });
+      await requireProject(workspaceId, projectId);
+      const { token } = await requireToken(workspaceId, projectId);
+      const communities = await db.vkWatchCommunity.findMany({
+        where: { workspaceId, projectId },
+      });
       if (communities.length === 0) {
         throw new AccessError(400, "Добавьте хотя бы одно сообщество ВКонтакте для наблюдения.");
       }

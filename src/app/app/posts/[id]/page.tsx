@@ -37,7 +37,11 @@ export default async function PostEditorPage({ params }: { params: Promise<{ id:
     const posts = createPostService(prisma);
     const post = await posts.get(session.user.id, activeMembership.workspaceId, id);
     const version = posts.currentVersion(post);
-    const media = await createMediaService(prisma, storage).list(session.user.id, activeMembership.workspaceId);
+    const media = await createMediaService(prisma, storage).list(
+      session.user.id,
+      activeMembership.workspaceId,
+      post.projectId,
+    );
     const job = await createPublishService(prisma).getForPost(session.user.id, activeMembership.workspaceId, post.id);
     const collab = createCollaborationService(prisma);
     const comments = await collab.listComments(session.user.id, activeMembership.workspaceId, post.id);
