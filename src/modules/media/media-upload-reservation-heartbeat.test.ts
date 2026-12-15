@@ -5,6 +5,7 @@ import path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createAuthService } from "@/modules/auth/auth-service";
+import { createProjectService } from "@/modules/projects/project-service";
 import { createMediaService } from "@/modules/media/media-service";
 import { processMediaCleanup } from "@/modules/media/media-cleanup";
 import { prisma } from "@/server/db/prisma";
@@ -12,6 +13,7 @@ import { createLocalStorage } from "@/server/storage/local-storage";
 import type { StorageDriver } from "@/server/storage/types";
 
 const auth = createAuthService(prisma, "http://localhost:3000");
+const projects = createProjectService(prisma);
 
 const png = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
@@ -24,7 +26,9 @@ async function registerOwner(label: string) {
   const address = `upload-heartbeat.${label}.${Date.now()}.${Math.random().toString(16).slice(2)}@example.test`;
   expect((await auth.register(address, "password123")).ok).toBe(true);
   const user = await prisma.user.findUniqueOrThrow({ where: { email: address }, include: { memberships: true } });
-  return { userId: user.id, workspaceId: user.memberships[0]!.workspaceId };
+  const workspaceId = user.memberships[0]!.workspaceId;
+  const project = await projects.create(user.id, workspaceId, { name: `Проект ${label}` });
+  return { userId: user.id, workspaceId, projectId: project.id };
 }
 
 async function jobsFor(workspaceId: string) {
@@ -86,7 +90,7 @@ describe("upload reservation lease heartbeat (PostgreSQL)", () => {
       },
     };
 
-    const uploadPromise = createMediaService(prisma, storage).upload(owner.userId, owner.workspaceId, upload);
+    const uploadPromise = createMediaService(prisma, storage).upload(owner.userId, owner.workspaceId, owner.projectId, upload);
     await vi.waitFor(async () => {
       expect(await jobsFor(owner.workspaceId)).toHaveLength(1);
     });
@@ -122,7 +126,7 @@ describe("upload reservation lease heartbeat (PostgreSQL)", () => {
       return { storage: storageDriver };
     })();
 
-    const uploadPromise = createMediaService(prisma, storage).upload(owner.userId, owner.workspaceId, upload);
+    const uploadPromise = createMediaService(prisma, storage).upload(owner.userId, owner.workspaceId, owner.projectId, upload);
     await vi.waitFor(async () => expect(await jobsFor(owner.workspaceId)).toHaveLength(1));
     releasePut();
 
@@ -151,7 +155,7 @@ describe("upload reservation lease heartbeat (PostgreSQL)", () => {
       },
     };
 
-    const uploadPromise = createMediaService(prisma, storage).upload(owner.userId, owner.workspaceId, upload);
+    const uploadPromise = createMediaService(prisma, storage).upload(owner.userId, owner.workspaceId, owner.projectId, upload);
     await vi.waitFor(async () => expect(await jobsFor(owner.workspaceId)).toHaveLength(1));
     const [job] = await jobsFor(owner.workspaceId);
     const leaseUntil = job!.leaseUntil!.getTime();
@@ -197,7 +201,7 @@ describe("upload reservation lease heartbeat (PostgreSQL)", () => {
       },
     };
 
-    const uploadPromise = createMediaService(prisma, storage).upload(owner.userId, owner.workspaceId, upload);
+    const uploadPromise = createMediaService(prisma, storage).upload(owner.userId, owner.workspaceId, owner.projectId, upload);
     await vi.waitFor(async () => expect(await jobsFor(owner.workspaceId)).toHaveLength(1));
     releasePut();
     await expect(uploadPromise).rejects.toThrow(/^storage_put_mismatch:s3:/);
@@ -227,7 +231,7 @@ describe("upload reservation lease heartbeat (PostgreSQL)", () => {
       },
     };
 
-    const uploadPromise = createMediaService(prisma, storage).upload(owner.userId, owner.workspaceId, upload);
+    const uploadPromise = createMediaService(prisma, storage).upload(owner.userId, owner.workspaceId, owner.projectId, upload);
     await vi.waitFor(async () => expect(await jobsFor(owner.workspaceId)).toHaveLength(1));
     const [job] = await jobsFor(owner.workspaceId);
 

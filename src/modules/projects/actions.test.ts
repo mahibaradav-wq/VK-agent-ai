@@ -102,10 +102,10 @@ describe("createProject Server Action: active project cookie", () => {
     await prisma.$disconnect();
   });
 
-  it("sets PROJECT_COOKIE to the newly created project with httpOnly/lax/root path and makes it active", async () => {
+  it("sets PROJECT_COOKIE when no active project is selected, with httpOnly/lax/root path", async () => {
     const owner = await createOwner("ok");
     const auth = await sessionCookie(owner);
-    cookieJar.value = `${auth}; ${PROJECT_COOKIE}=${owner.starterProjectId}`;
+    cookieJar.value = auth;
 
     await expect(createProject(idle, projectForm(owner.workspaceId, "Новый бренд"))).resolves.toEqual({
       status: "success",
@@ -113,7 +113,6 @@ describe("createProject Server Action: active project cookie", () => {
     });
 
     const created = await prisma.project.findFirstOrThrow({ where: { workspaceId: owner.workspaceId, name: "Новый бренд" } });
-    expect(created.id).not.toBe(owner.starterProjectId);
     expect(cookieWrites.set).toHaveBeenCalledTimes(1);
     expect(cookieWrites.set).toHaveBeenCalledWith(PROJECT_COOKIE, created.id, {
       httpOnly: true,
@@ -126,6 +125,20 @@ describe("createProject Server Action: active project cookie", () => {
     cookieJar.value = `${auth}; ${PROJECT_COOKIE}=${cookieWrites.set.mock.calls[0]![1]}`;
     const context = await getAppContext(owner.userId);
     expect(context.activeProject?.id).toBe(created.id);
+  });
+
+  it("does not replace an existing active project cookie on create", async () => {
+    const owner = await createOwner("keep-active");
+    const auth = await sessionCookie(owner);
+    cookieJar.value = `${auth}; ${PROJECT_COOKIE}=${owner.starterProjectId}`;
+
+    await expect(createProject(idle, projectForm(owner.workspaceId, "Ещё один проект"))).resolves.toMatchObject({
+      status: "success",
+    });
+
+    expect(cookieWrites.set).not.toHaveBeenCalled();
+    const context = await getAppContext(owner.userId);
+    expect(context.activeProject?.id).toBe(owner.starterProjectId);
   });
 
   it("marks the cookie secure in production", async () => {

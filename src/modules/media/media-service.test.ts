@@ -5,6 +5,7 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { createAuthService } from "@/modules/auth/auth-service";
+import { createProjectService } from "@/modules/projects/project-service";
 import { createMediaService } from "@/modules/media/media-service";
 import { withDbFault, type DbFault } from "@/server/db/db-fault.testing";
 import { prisma } from "@/server/db/prisma";
@@ -12,6 +13,7 @@ import { createLocalStorage } from "@/server/storage/local-storage";
 import type { StorageDriver } from "@/server/storage/types";
 
 const auth = createAuthService(prisma, "http://localhost:3000");
+const projects = createProjectService(prisma);
 
 const png = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
@@ -26,7 +28,9 @@ async function registerOwner(label: string) {
   const address = `media-service.${label}.${Date.now()}.${Math.random().toString(16).slice(2)}@example.test`;
   expect((await auth.register(address, "password123")).ok).toBe(true);
   const user = await prisma.user.findUniqueOrThrow({ where: { email: address }, include: { memberships: true } });
-  return { userId: user.id, workspaceId: user.memberships[0]!.workspaceId };
+  const workspaceId = user.memberships[0]!.workspaceId;
+  const project = await projects.create(user.id, workspaceId, { name: `Проект ${label}` });
+  return { userId: user.id, workspaceId, projectId: project.id };
 }
 
 async function trackedStorage(options: { failPut?: boolean; failDelete?: () => boolean } = {}) {
@@ -63,7 +67,7 @@ describe("media upload with a persisted cleanup reservation", () => {
   it("stores the asset, writes the audit log and leaves no cleanup job behind", async () => {
     const owner = await registerOwner("ok");
     const { storage, exists, remove } = await trackedStorage();
-    const media = await createMediaService(prisma, storage).upload(owner.userId, owner.workspaceId, upload);
+    const media = await createMediaService(prisma, storage).upload(owner.userId, owner.workspaceId, owner.projectId, upload);
 
     expect(media.storageDriver).toBe("local");
     expect(await exists(media.storageKey)).toBe(true);
@@ -77,7 +81,7 @@ describe("media upload with a persisted cleanup reservation", () => {
     const { storage, put } = await trackedStorage();
     const db = faultyDb({ model: "mediaCleanupJob", method: "create", inTransaction: false });
 
-    await expect(createMediaService(db, storage).upload(owner.userId, owner.workspaceId, upload)).rejects.toThrow(
+    await expect(createMediaService(db, storage).upload(owner.userId, owner.workspaceId, owner.projectId, upload)).rejects.toThrow(
       "injected_mediaCleanupJob_create",
     );
     expect(put).not.toHaveBeenCalled();
@@ -89,7 +93,7 @@ describe("media upload with a persisted cleanup reservation", () => {
     const owner = await registerOwner("put-fails");
     const { storage } = await trackedStorage({ failPut: true });
 
-    await expect(createMediaService(prisma, storage).upload(owner.userId, owner.workspaceId, upload)).rejects.toThrow(
+    await expect(createMediaService(prisma, storage).upload(owner.userId, owner.workspaceId, owner.projectId, upload)).rejects.toThrow(
       "storage_put_failed",
     );
     expect(await prisma.mediaAsset.count({ where: { workspaceId: owner.workspaceId } })).toBe(0);
@@ -105,7 +109,7 @@ describe("media upload with a persisted cleanup reservation", () => {
     const { storage, put, remove, exists } = await trackedStorage();
 
     await expect(
-      createMediaService(faultyDb(fault), storage).upload(owner.userId, owner.workspaceId, upload),
+      createMediaService(faultyDb(fault), storage).upload(owner.userId, owner.workspaceId, owner.projectId, upload),
     ).rejects.toThrow(`injected_${fault.model}_${fault.method}`);
 
     const key = put.mock.calls[0]![0];
@@ -123,7 +127,7 @@ describe("media upload with a persisted cleanup reservation", () => {
     const { storage, put, exists } = await trackedStorage({ failDelete: () => deleteFails });
     const db = faultyDb({ model: "mediaAsset", method: "create", inTransaction: true });
 
-    await expect(createMediaService(db, storage).upload(owner.userId, owner.workspaceId, upload)).rejects.toThrow(
+    await expect(createMediaService(db, storage).upload(owner.userId, owner.workspaceId, owner.projectId, upload)).rejects.toThrow(
       "injected_mediaAsset_create",
     );
     const key = put.mock.calls[0]![0];
@@ -163,7 +167,7 @@ describe("media upload with a persisted cleanup reservation", () => {
       },
     };
 
-    await expect(createMediaService(prisma, storage).upload(owner.userId, owner.workspaceId, upload)).rejects.toThrow(
+    await expect(createMediaService(prisma, storage).upload(owner.userId, owner.workspaceId, owner.projectId, upload)).rejects.toThrow(
       "media_upload_reservation_lost",
     );
     const jobs = await jobsFor(owner.workspaceId);
@@ -195,7 +199,7 @@ describe("media upload with a persisted cleanup reservation", () => {
       },
     };
 
-    await expect(createMediaService(prisma, storage).upload(owner.userId, owner.workspaceId, upload)).rejects.toThrow(
+    await expect(createMediaService(prisma, storage).upload(owner.userId, owner.workspaceId, owner.projectId, upload)).rejects.toThrow(
       "media_upload_reservation_lost",
     );
     const jobs = await jobsFor(owner.workspaceId);
@@ -224,7 +228,7 @@ describe("media upload with a persisted cleanup reservation", () => {
     const exists = (key: string) => access(path.join(root, key)).then(() => true, () => false);
 
     await expect(
-      createMediaService(prisma, storage).upload(owner.userId, owner.workspaceId, upload),
+      createMediaService(prisma, storage).upload(owner.userId, owner.workspaceId, owner.projectId, upload),
     ).rejects.toThrow(`storage_put_mismatch:local:${actualKey}`);
 
     expect(await exists(actualKey)).toBe(false);
@@ -258,7 +262,7 @@ describe("media upload with a persisted cleanup reservation", () => {
     const exists = () => access(path.join(root, actualKey)).then(() => true, () => false);
 
     await expect(
-      createMediaService(prisma, storage).upload(owner.userId, owner.workspaceId, upload),
+      createMediaService(prisma, storage).upload(owner.userId, owner.workspaceId, owner.projectId, upload),
     ).rejects.toThrow(`storage_put_mismatch:local:${actualKey}`);
     expect(await exists()).toBe(true);
     const [job] = await jobsFor(owner.workspaceId);
@@ -301,7 +305,7 @@ describe("media upload with a persisted cleanup reservation", () => {
     };
 
     await expect(
-      createMediaService(prisma, storage).upload(owner.userId, owner.workspaceId, upload),
+      createMediaService(prisma, storage).upload(owner.userId, owner.workspaceId, owner.projectId, upload),
     ).rejects.toThrow(`storage_put_mismatch:local:${collidingKey}`);
 
     expect(await access(path.join(root, collidingKey)).then(() => true, () => false)).toBe(true);
@@ -320,7 +324,7 @@ describe("media upload with a persisted cleanup reservation", () => {
     };
 
     await expect(
-      createMediaService(prisma, storage).upload(owner.userId, owner.workspaceId, upload),
+      createMediaService(prisma, storage).upload(owner.userId, owner.workspaceId, owner.projectId, upload),
     ).rejects.toThrow(/^storage_put_mismatch:s3:/);
 
     const key = put.mock.calls[0]![0];
@@ -361,7 +365,7 @@ describe("media upload with a persisted cleanup reservation", () => {
     };
 
     await expect(
-      createMediaService(prisma, storage).upload(owner.userId, owner.workspaceId, upload),
+      createMediaService(prisma, storage).upload(owner.userId, owner.workspaceId, owner.projectId, upload),
     ).rejects.toThrow(/^storage_put_mismatch:s3:/);
 
     const key = put.mock.calls[0]![0];
@@ -397,7 +401,7 @@ describe("media upload with a persisted cleanup reservation", () => {
     };
 
     await expect(
-      createMediaService(prisma, storage).upload(owner.userId, owner.workspaceId, upload),
+      createMediaService(prisma, storage).upload(owner.userId, owner.workspaceId, owner.projectId, upload),
     ).rejects.toThrow(/^storage_put_mismatch:s3:/);
 
     const key = put.mock.calls[0]![0];
@@ -436,7 +440,7 @@ describe("media upload with a persisted cleanup reservation", () => {
     const exists = (key: string) => access(path.join(root, key)).then(() => true, () => false);
 
     await expect(
-      createMediaService(prisma, storage).upload(owner.userId, owner.workspaceId, upload),
+      createMediaService(prisma, storage).upload(owner.userId, owner.workspaceId, owner.projectId, upload),
     ).rejects.toThrow(`storage_put_mismatch:s3:${actualKey}`);
 
     expect(remove).not.toHaveBeenCalled();
@@ -470,7 +474,7 @@ describe("media upload with a persisted cleanup reservation", () => {
     };
 
     await expect(
-      createMediaService(prisma, storage).upload(owner.userId, owner.workspaceId, upload),
+      createMediaService(prisma, storage).upload(owner.userId, owner.workspaceId, owner.projectId, upload),
     ).rejects.toThrow(`storage_put_mismatch:local:${outsiderKey}`);
     expect(await access(path.join(root, outsiderKey)).then(() => true, () => false)).toBe(true);
   });
@@ -485,7 +489,7 @@ describe("media upload with a persisted cleanup reservation", () => {
       when: (args) => args.data?.status === "pending",
     });
 
-    await expect(createMediaService(db, storage).upload(owner.userId, owner.workspaceId, upload)).rejects.toThrow(
+    await expect(createMediaService(db, storage).upload(owner.userId, owner.workspaceId, owner.projectId, upload)).rejects.toThrow(
       "injected_mediaAsset_create",
     );
     const key = put.mock.calls[0]![0];
