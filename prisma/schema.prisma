@@ -118,7 +118,7 @@ model Workspace {
   paymentEvents       PaymentEvent[]
   aiConnections       WorkspaceAiConnection[]
   vkWatchCommunities  VkWatchCommunity[]
-  vkWatchCredential   VkWatchCredential?
+  vkWatchCredentials  VkWatchCredential[]
   shopProducts            ShopProduct[]
   shopPartnerCredentials  ShopPartnerCredential[]
   aiOverageSettlements    AiOverageSettlement[]
@@ -152,6 +152,9 @@ model Project {
   projectAccesses     ProjectAccess[]
   shopProducts            ShopProduct[]
   shopPartnerCredentials  ShopPartnerCredential[]
+  vkWatchCredentials      VkWatchCredential[]
+  vkWatchCommunities      VkWatchCommunity[]
+  mediaAssets             MediaAsset[]
 
   @@index([workspaceId, archivedAt])
 }
@@ -245,6 +248,7 @@ model PostTarget {
 model MediaAsset {
   id            String      @id @default(cuid())
   workspaceId   String
+  projectId     String
   uploadedById  String
   originalName  String
   mimeType      String
@@ -253,10 +257,11 @@ model MediaAsset {
   storageDriver String
   createdAt     DateTime    @default(now())
   workspace     Workspace   @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  project       Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
   uploadedBy    User        @relation(fields: [uploadedById], references: [id], onDelete: Cascade)
   posts         PostMedia[]
 
-  @@index([workspaceId, createdAt])
+  @@index([workspaceId, projectId, createdAt])
 }
 
 model PostMedia {
@@ -679,7 +684,8 @@ model PlatformAdmin {
 
 model VkWatchCredential {
   id             String   @id @default(cuid())
-  workspaceId    String   @unique
+  workspaceId    String
+  projectId      String
   encryptedToken String   @db.Text
   status         String   @default("connected")
   lastError      String?  @db.Text
@@ -687,14 +693,18 @@ model VkWatchCredential {
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
   workspace      Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  project        Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
   connectedBy    User      @relation(fields: [connectedById], references: [id], onDelete: Cascade)
 
+  @@unique([workspaceId, projectId])
   @@index([connectedById])
+  @@index([projectId])
 }
 
 model VkWatchCommunity {
   id            String    @id @default(cuid())
   workspaceId   String
+  projectId     String
   source        String
   screenName    String
   externalId    String    @default("")
@@ -704,10 +714,12 @@ model VkWatchCommunity {
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
   workspace     Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  project       Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
   snapshots     VkWatchSnapshot[]
 
-  @@unique([workspaceId, screenName])
+  @@unique([workspaceId, projectId, screenName])
   @@index([workspaceId, createdAt])
+  @@index([projectId, createdAt])
 }
 
 model VkWatchSnapshot {

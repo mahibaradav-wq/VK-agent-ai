@@ -24,8 +24,14 @@ export async function getAppContext(userId: string) {
       })
     : [];
 
-  const requestedProjectId = cookieStore.get(PROJECT_COOKIE)?.value;
-  const activeProject = projects.find((item) => item.id === requestedProjectId) ?? projects[0] ?? null;
+  const requestedProjectId = cookieStore.get(PROJECT_COOKIE)?.value?.trim() || null;
+  const activeProject = requestedProjectId
+    ? (projects.find((item) => item.id === requestedProjectId) ?? null)
+    : null;
+
+  if (requestedProjectId && !activeProject) {
+    cookieStore.delete(PROJECT_COOKIE);
+  }
 
   return {
     memberships,

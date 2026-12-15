@@ -30,17 +30,35 @@ function readField(formData: FormData, name: string) {
   return typeof value === "string" ? value.trim() : "";
 }
 
+async function requireWatchScope(userId: string, workspaceId: string, formProjectId?: string) {
+  const { activeMembership, activeProject } = await getAppContext(userId);
+  if (!activeMembership || activeMembership.workspaceId !== workspaceId) {
+    throw new AccessError(403, "Нет доступа к этому рабочему пространству.");
+  }
+  if (!activeProject) {
+    throw new AccessError(400, "Сначала выберите активный проект.");
+  }
+  if (formProjectId && formProjectId !== activeProject.id) {
+    throw new AccessError(403, "Выбранный проект не совпадает с активным.");
+  }
+  return { projectId: activeProject.id };
+}
+
 function revalidateWatch() {
   revalidatePath("/app/watch");
   revalidatePath("/app/ideas");
   revalidatePath("/app/ai");
   revalidatePath("/app/studio");
   revalidatePath("/app/products");
+  revalidatePath("/app/connections");
 }
 
 export async function connectVkWatch(_prev: WatchFormState, formData: FormData): Promise<WatchFormState> {
   try {
-    await createWatchService(prisma).connectToken(await requireUserId(), readField(formData, "workspaceId"), {
+    const userId = await requireUserId();
+    const workspaceId = readField(formData, "workspaceId");
+    const { projectId } = await requireWatchScope(userId, workspaceId, readField(formData, "projectId") || undefined);
+    await createWatchService(prisma).connectToken(userId, workspaceId, projectId, {
       token: readField(formData, "token"),
       password: readField(formData, "password"),
       vkPassword: readField(formData, "vkPassword"),
@@ -55,7 +73,10 @@ export async function connectVkWatch(_prev: WatchFormState, formData: FormData):
 
 export async function disconnectVkWatch(_prev: WatchFormState, formData: FormData): Promise<WatchFormState> {
   try {
-    await createWatchService(prisma).disconnectToken(await requireUserId(), readField(formData, "workspaceId"));
+    const userId = await requireUserId();
+    const workspaceId = readField(formData, "workspaceId");
+    const { projectId } = await requireWatchScope(userId, workspaceId, readField(formData, "projectId") || undefined);
+    await createWatchService(prisma).disconnectToken(userId, workspaceId, projectId);
     revalidateWatch();
     return { status: "success", message: "Ключ VK для чтения стен отключён." };
   } catch (error) {
@@ -66,9 +87,13 @@ export async function disconnectVkWatch(_prev: WatchFormState, formData: FormDat
 
 export async function addWatchCommunity(_prev: WatchFormState, formData: FormData): Promise<WatchFormState> {
   try {
+    const userId = await requireUserId();
+    const workspaceId = readField(formData, "workspaceId");
+    const { projectId } = await requireWatchScope(userId, workspaceId, readField(formData, "projectId") || undefined);
     const community = await createWatchService(prisma).addCommunity(
-      await requireUserId(),
-      readField(formData, "workspaceId"),
+      userId,
+      workspaceId,
+      projectId,
       readField(formData, "source"),
     );
     revalidateWatch();
@@ -86,9 +111,13 @@ export async function addWatchCommunity(_prev: WatchFormState, formData: FormDat
 
 export async function removeWatchCommunity(_prev: WatchFormState, formData: FormData): Promise<WatchFormState> {
   try {
+    const userId = await requireUserId();
+    const workspaceId = readField(formData, "workspaceId");
+    const { projectId } = await requireWatchScope(userId, workspaceId, readField(formData, "projectId") || undefined);
     await createWatchService(prisma).removeCommunity(
-      await requireUserId(),
-      readField(formData, "workspaceId"),
+      userId,
+      workspaceId,
+      projectId,
       readField(formData, "communityId"),
     );
     revalidateWatch();
@@ -101,14 +130,13 @@ export async function removeWatchCommunity(_prev: WatchFormState, formData: Form
 
 export async function collectWatchIdeas(_prev: WatchFormState, formData: FormData): Promise<WatchFormState> {
   try {
-    const result = await createWatchService(prisma).collectIdeas(
-      await requireUserId(),
-      readField(formData, "workspaceId"),
-      {
-        brief: readField(formData, "brief"),
-        projectId: readField(formData, "projectId") || undefined,
-      },
-    );
+    const userId = await requireUserId();
+    const workspaceId = readField(formData, "workspaceId");
+    const { projectId } = await requireWatchScope(userId, workspaceId, readField(formData, "projectId") || undefined);
+    const result = await createWatchService(prisma).collectIdeas(userId, workspaceId, {
+      brief: readField(formData, "brief"),
+      projectId,
+    });
     revalidateWatch();
     return {
       status: "success",
@@ -122,16 +150,14 @@ export async function collectWatchIdeas(_prev: WatchFormState, formData: FormDat
 
 export async function sendWatchIdeaToStudio(formData: FormData) {
   const userId = await requireUserId();
-  const { activeProject } = await getAppContext(userId);
-  if (!activeProject) {
-    throw new AccessError(400, "Сначала выберите активный проект.");
-  }
+  const workspaceId = readField(formData, "workspaceId");
+  const { projectId } = await requireWatchScope(userId, workspaceId, readField(formData, "projectId") || undefined);
   const item = await createWatchService(prisma).consumeIdea(
     userId,
-    readField(formData, "workspaceId"),
+    workspaceId,
     readField(formData, "requestId"),
     parseIdeaIndex(readField(formData, "itemIndex")),
-    activeProject.id,
+    projectId,
   );
   revalidateWatch();
   revalidatePath("/app/studio");
@@ -141,16 +167,14 @@ export async function sendWatchIdeaToStudio(formData: FormData) {
 export async function dismissWatchIdea(formData: FormData) {
   try {
     const userId = await requireUserId();
-    const { activeProject } = await getAppContext(userId);
-    if (!activeProject) {
-      throw new AccessError(400, "Сначала выберите активный проект.");
-    }
+    const workspaceId = readField(formData, "workspaceId");
+    const { projectId } = await requireWatchScope(userId, workspaceId, readField(formData, "projectId") || undefined);
     await createWatchService(prisma).dismissIdea(
       userId,
-      readField(formData, "workspaceId"),
+      workspaceId,
       readField(formData, "requestId"),
       parseIdeaIndex(readField(formData, "itemIndex")),
-      activeProject.id,
+      projectId,
     );
     revalidateWatch();
   } catch (error) {
@@ -163,12 +187,15 @@ export async function dismissWatchIdea(formData: FormData) {
 
 export async function applyWatchIdea(_prev: WatchFormState, formData: FormData): Promise<WatchFormState> {
   try {
+    const userId = await requireUserId();
+    const workspaceId = readField(formData, "workspaceId");
+    const { projectId } = await requireWatchScope(userId, workspaceId, readField(formData, "projectId") || undefined);
     const post = await createWatchService(prisma).applyIdea(
-      await requireUserId(),
-      readField(formData, "workspaceId"),
+      userId,
+      workspaceId,
       readField(formData, "requestId"),
       parseIdeaIndex(readField(formData, "itemIndex")),
-      readField(formData, "projectId"),
+      projectId,
     );
     revalidateWatch();
     revalidatePath("/app/posts");

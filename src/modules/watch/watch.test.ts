@@ -146,16 +146,16 @@ describe("VK watch idea agent", () => {
     });
 
     await expectAccess(
-      watch.connectToken(owner.userId, owner.workspaceId, { token: "qwerty123", password: "secret" }),
+      watch.connectToken(owner.userId, owner.workspaceId, owner.projectId, { token: "qwerty123", password: "secret" }),
       400,
       /Пароль ВКонтакте не принимается/,
     );
-    await expectAccess(watch.connectToken(owner.userId, owner.workspaceId, { token: "not-a-key" }), 400, /не ключ VK API/);
-    await expectAccess(watch.collectIdeas(owner.userId, owner.workspaceId, {}), 400, /Сначала ключ VK API/);
+    await expectAccess(watch.connectToken(owner.userId, owner.workspaceId, owner.projectId, { token: "not-a-key" }), 400, /не ключ VK API/);
+    await expectAccess(watch.collectIdeas(owner.userId, owner.workspaceId, { projectId: owner.projectId }), 400, /Сначала ключ VK API/);
 
-    await watch.connectToken(owner.userId, owner.workspaceId, { token: VK_TOKEN });
-    await watch.addCommunity(owner.userId, owner.workspaceId, "https://vk.com/club10");
-    await expectAccess(watch.collectIdeas(owner.userId, owner.workspaceId, {}), 400, /Не удалось прочитать посты/);
+    await watch.connectToken(owner.userId, owner.workspaceId, owner.projectId, { token: VK_TOKEN });
+    await watch.addCommunity(owner.userId, owner.workspaceId, owner.projectId, "https://vk.com/club10");
+    await expectAccess(watch.collectIdeas(owner.userId, owner.workspaceId, { projectId: owner.projectId }), 400, /Не удалось прочитать посты/);
   });
 
   it("reads community posts and sends an idea to the AI agent for a new VK draft and visual", async () => {
@@ -163,6 +163,7 @@ describe("VK watch idea agent", () => {
     const leftover = await createMediaService(prisma, createLocalStorage(storageDir)).upload(
       owner.userId,
       owner.workspaceId,
+      owner.projectId,
       { filename: "old-post.png", declaredType: "image/png", bytes: png },
     );
     const vk = scriptedVk({
@@ -203,9 +204,9 @@ describe("VK watch idea agent", () => {
       }),
     });
 
-    await watch.connectToken(owner.userId, owner.workspaceId, { token: VK_TOKEN });
+    await watch.connectToken(owner.userId, owner.workspaceId, owner.projectId, { token: VK_TOKEN });
     expect(vk.methods[0]).toBe("wall.get");
-    const community = await watch.addCommunity(owner.userId, owner.workspaceId, "vk.com/club55");
+    const community = await watch.addCommunity(owner.userId, owner.workspaceId, owner.projectId, "vk.com/club55");
     expect(community.displayName).toBe("Кухня");
     expect(vk.methods).toContain("groups.getById");
     const collected = await watch.collectIdeas(owner.userId, owner.workspaceId, {
@@ -256,8 +257,8 @@ describe("VK watch idea agent", () => {
       }),
     });
 
-    await watch.connectToken(owner.userId, owner.workspaceId, { token: VK_TOKEN });
-    await watch.addCommunity(owner.userId, owner.workspaceId, "https://vk.com/club33");
+    await watch.connectToken(owner.userId, owner.workspaceId, owner.projectId, { token: VK_TOKEN });
+    await watch.addCommunity(owner.userId, owner.workspaceId, owner.projectId, "https://vk.com/club33");
     const collected = await watch.collectIdeas(owner.userId, owner.workspaceId, { projectId: owner.projectId });
 
     expect(await watch.listIdeas(owner.userId, owner.workspaceId, otherProject.id)).toEqual([]);
@@ -301,8 +302,8 @@ describe("VK watch idea agent", () => {
         }),
       }),
     });
-    await watch.connectToken(owner.userId, owner.workspaceId, { token: VK_TOKEN });
-    await watch.addCommunity(owner.userId, owner.workspaceId, "https://vk.com/club33");
+    await watch.connectToken(owner.userId, owner.workspaceId, owner.projectId, { token: VK_TOKEN });
+    await watch.addCommunity(owner.userId, owner.workspaceId, owner.projectId, "https://vk.com/club33");
     const collected = await watch.collectIdeas(owner.userId, owner.workspaceId, { projectId: owner.projectId });
     const consumed = await watch.consumeIdea(owner.userId, owner.workspaceId, collected.request.id, 0, owner.projectId);
     expect(consumed).toMatch(/Первая/);
@@ -333,8 +334,8 @@ describe("VK watch idea agent", () => {
         }),
       }),
     });
-    await watch.connectToken(owner.userId, owner.workspaceId, { token: VK_TOKEN });
-    await watch.addCommunity(owner.userId, owner.workspaceId, "https://vk.com/club12");
+    await watch.connectToken(owner.userId, owner.workspaceId, owner.projectId, { token: VK_TOKEN });
+    await watch.addCommunity(owner.userId, owner.workspaceId, owner.projectId, "https://vk.com/club12");
     const collected = await watch.collectIdeas(owner.userId, owner.workspaceId, { projectId: owner.projectId });
     await expectAccess(
       watch.applyIdea(owner.userId, owner.workspaceId, collected.request.id, 0, owner.projectId),
@@ -371,9 +372,9 @@ describe("VK watch idea agent", () => {
       }),
     });
     const hexKey = "b".repeat(71);
-    await watch.connectToken(owner.userId, owner.workspaceId, { token: hexKey });
-    await watch.addCommunity(owner.userId, owner.workspaceId, "https://vk.com/club77");
-    const collected = await watch.collectIdeas(owner.userId, owner.workspaceId, {});
+    await watch.connectToken(owner.userId, owner.workspaceId, owner.projectId, { token: hexKey });
+    await watch.addCommunity(owner.userId, owner.workspaceId, owner.projectId, "https://vk.com/club77");
+    const collected = await watch.collectIdeas(owner.userId, owner.workspaceId, { projectId: owner.projectId });
     expect(collected.posts[0]?.text).toMatch(/специй/);
   });
 
@@ -392,8 +393,8 @@ describe("VK watch idea agent", () => {
       "wall.get": { ok: true, response: { count: 1, items: [{ id: 1, owner_id: -1, date: 1731600000, text: "Полка" }] } },
     });
     const watch = createWatchService(prisma, { vk });
-    await watch.connectToken(owner.userId, owner.workspaceId, { token: VK_TOKEN });
-    const result = await watch.addRecommended(owner.userId, owner.workspaceId);
+    await watch.connectToken(owner.userId, owner.workspaceId, owner.projectId, { token: VK_TOKEN });
+    const result = await watch.addRecommended(owner.userId, owner.workspaceId, owner.projectId);
     expect(result.added).toHaveLength(20);
     expect(result.skipped).toHaveLength(0);
   });
@@ -421,8 +422,8 @@ describe("VK watch idea agent", () => {
         }),
       }),
     });
-    await watch.connectToken(owner.userId, owner.workspaceId, { token: VK_TOKEN });
-    await watch.addCommunity(owner.userId, owner.workspaceId, "https://vk.com/club33");
+    await watch.connectToken(owner.userId, owner.workspaceId, owner.projectId, { token: VK_TOKEN });
+    await watch.addCommunity(owner.userId, owner.workspaceId, owner.projectId, "https://vk.com/club33");
     const collected = await watch.collectIdeas(owner.userId, owner.workspaceId, { projectId: owner.projectId });
     await expectAccess(
       watch.applyIdea(other.userId, other.workspaceId, collected.request.id, 0, other.projectId),
@@ -444,6 +445,6 @@ describe("VK watch idea agent", () => {
     const viewer = await registerOwner("watch-viewer");
     await workspaces.addMember(owner.userId, owner.workspaceId, viewer.address, "Viewer");
     const watch = createWatchService(prisma, { vk: scriptedVk({}) });
-    await expectAccess(watch.addCommunity(viewer.userId, owner.workspaceId, "club1"), 403, /Недостаточно прав/);
+    await expectAccess(watch.addCommunity(viewer.userId, owner.workspaceId, owner.projectId, "club1"), 403, /Недостаточно прав/);
   });
 });

@@ -194,3 +194,15 @@ export function assertActiveProject<T extends { workspaceId: string; archivedAt:
     throw new AccessError(409, "Архивный проект нельзя открыть или изменить. Выберите активный проект.");
   }
 }
+
+export function assertProjectResource<T extends { workspaceId: string; projectId: string }>(
+  workspaceId: string,
+  projectId: string,
+  resource: T | null,
+  label: string,
+): asserts resource is T {
+  assertWorkspaceBound(workspaceId, resource, label);
+  if (resource.projectId !== projectId) {
+    throw new AccessError(403, `${label} принадлежит другому проекту.`);
+  }
+}
