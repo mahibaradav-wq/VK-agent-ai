@@ -41,7 +41,7 @@ async function requireWatchScope(userId: string, workspaceId: string, formProjec
   if (formProjectId && formProjectId !== activeProject.id) {
     throw new AccessError(403, "Выбранный проект не совпадает с активным.");
   }
-  return { projectId: activeProject.id };
+  return { projectId: activeProject.id, activeProject };
 }
 
 function revalidateWatch() {
@@ -151,7 +151,7 @@ export async function collectWatchIdeas(_prev: WatchFormState, formData: FormDat
 export async function sendWatchIdeaToStudio(formData: FormData) {
   const userId = await requireUserId();
   const workspaceId = readField(formData, "workspaceId");
-  const { projectId } = await requireWatchScope(userId, workspaceId, readField(formData, "projectId") || undefined);
+  const { projectId, activeProject } = await requireWatchScope(userId, workspaceId, readField(formData, "projectId") || undefined);
   const item = await createWatchService(prisma).consumeIdea(
     userId,
     workspaceId,

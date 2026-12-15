@@ -46,12 +46,13 @@ async function trackedStorage(options: { failDelete?: () => Error | undefined } 
   return { storage, remove, exists };
 }
 
-async function storedAsset(storage: StorageDriver, owner: { userId: string; workspaceId: string }) {
-  const key = `${owner.workspaceId}/${Math.random().toString(16).slice(2)}`;
+async function storedAsset(storage: StorageDriver, owner: { userId: string; workspaceId: string; projectId: string }) {
+  const key = `${owner.workspaceId}/${owner.projectId}/${Math.random().toString(16).slice(2)}`;
   await storage.put(key, Buffer.from("bytes"), "image/png");
   return prisma.mediaAsset.create({
     data: {
       workspaceId: owner.workspaceId,
+      projectId: owner.projectId,
       uploadedById: owner.userId,
       originalName: "a.png",
       mimeType: "image/png",

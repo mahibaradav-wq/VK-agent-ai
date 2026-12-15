@@ -29,6 +29,7 @@ async function setup(label: string) {
   const asset = await prisma.mediaAsset.create({
     data: {
       workspaceId,
+      projectId: project.id,
       uploadedById: user.id,
       originalName: "a.png",
       mimeType: "image/png",

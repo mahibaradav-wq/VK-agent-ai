@@ -409,7 +409,7 @@ export function createWatchService(
       if (!projectId) {
         throw new AccessError(400, "Сначала выберите активный проект.");
       }
-      await requireProject(workspaceId, projectId);
+      const project = await requireProject(workspaceId, projectId);
       const { token } = await requireToken(workspaceId, projectId);
       const communities = await db.vkWatchCommunity.findMany({
         where: { workspaceId, projectId },

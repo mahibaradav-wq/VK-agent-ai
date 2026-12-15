@@ -288,6 +288,7 @@ describe("media upload with a persisted cleanup reservation", () => {
     const existing = await prisma.mediaAsset.create({
       data: {
         workspaceId: owner.workspaceId,
+        projectId: owner.projectId,
         uploadedById: owner.userId,
         originalName: "existing.png",
         mimeType: "image/png",
