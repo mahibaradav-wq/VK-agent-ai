@@ -151,11 +151,16 @@ describe("VK watch idea agent", () => {
       /Пароль ВКонтакте не принимается/,
     );
     await expectAccess(watch.connectToken(owner.userId, owner.workspaceId, { token: "not-a-key" }), 400, /не ключ VK API/);
-    await expectAccess(watch.collectIdeas(owner.userId, owner.workspaceId, {}), 400, /Сначала ключ VK API/);
+    await expectAccess(watch.collectIdeas(owner.userId, owner.workspaceId, {}), 400, /активный проект/);
 
     await watch.connectToken(owner.userId, owner.workspaceId, { token: VK_TOKEN });
     await watch.addCommunity(owner.userId, owner.workspaceId, "https://vk.com/club10");
-    await expectAccess(watch.collectIdeas(owner.userId, owner.workspaceId, {}), 400, /Не удалось прочитать посты/);
+    await expectAccess(watch.collectIdeas(owner.userId, owner.workspaceId, {}), 400, /активный проект/);
+    await expectAccess(
+      watch.collectIdeas(owner.userId, owner.workspaceId, { projectId: owner.projectId }),
+      400,
+      /Не удалось прочитать посты/,
+    );
   });
 
   it("reads community posts and sends an idea to the AI agent for a new VK draft and visual", async () => {
@@ -377,7 +382,7 @@ describe("VK watch idea agent", () => {
     const hexKey = "b".repeat(71);
     await watch.connectToken(owner.userId, owner.workspaceId, { token: hexKey });
     await watch.addCommunity(owner.userId, owner.workspaceId, "https://vk.com/club77");
-    const collected = await watch.collectIdeas(owner.userId, owner.workspaceId, {});
+    const collected = await watch.collectIdeas(owner.userId, owner.workspaceId, { projectId: owner.projectId });
     expect(collected.posts[0]?.text).toMatch(/специй/);
   });
 

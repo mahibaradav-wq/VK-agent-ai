@@ -381,12 +381,12 @@ export function createWatchService(
       input: { brief?: string; projectId?: string },
     ): Promise<{ request: PublicAiRequest; posts: WatchedPost[] }> {
       await access.requirePermission(userId, workspaceId, "ai.generate");
-      const project = input.projectId
-        ? await db.project.findUnique({ where: { id: input.projectId } })
-        : null;
-      if (input.projectId) {
-        assertActiveProject(workspaceId, project);
+      const projectId = input.projectId?.trim();
+      if (!projectId) {
+        throw new AccessError(400, "Сначала выберите активный проект.");
       }
+      const project = await db.project.findUnique({ where: { id: projectId } });
+      assertActiveProject(workspaceId, project);
       const { token } = await requireToken(workspaceId);
       const communities = await db.vkWatchCommunity.findMany({ where: { workspaceId } });
       if (communities.length === 0) {
@@ -445,7 +445,7 @@ export function createWatchService(
       }
 
       const workspace = await db.workspace.findUniqueOrThrow({ where: { id: workspaceId } });
-      const projectName = project?.name?.trim() || workspace.name;
+      const projectName = project.name.trim() || workspace.name;
       const brief = input.brief?.trim() || `Бренд: ${projectName}. Организация хранения, дом и кухня.`;
       const prompt = [
         `Бриф бренда:\n${brief}`,
@@ -462,7 +462,7 @@ export function createWatchService(
         tone: "friendly",
         length: "medium",
         platform: "vk",
-        projectId: input.projectId,
+        projectId,
       });
       if (generated.items.length === 0 && !generated.body.trim()) {
         throw new AccessError(400, "Модель не предложила идей по этим постам. Ответ не подменяется заготовкой.");

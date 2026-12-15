@@ -515,6 +515,7 @@ export async function sweepDriverMismatchQuarantineCandidates(db: PrismaClient) 
       processingAt: null,
       leaseUntil: null,
       storageDeleted: false,
+      deleteFence: { increment: 1 },
     },
   });
 }

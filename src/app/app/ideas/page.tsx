@@ -13,7 +13,7 @@ import { prisma } from "@/server/db/prisma";
 
 export const metadata = createPageMetadata({
   title: "Идеи",
-  description: "Темы по стенам сообществ этого проекта. Клик забирает идею в Студию.",
+  description: "Темы по стенам наблюдаемых сообществ клуба (ключ VK общий для рабочего пространства). Идеи привязаны к выбранному проекту.",
   path: "/app/ideas",
 });
 
