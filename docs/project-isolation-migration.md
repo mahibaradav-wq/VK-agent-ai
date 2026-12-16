@@ -17,3 +17,7 @@ The migration does **not** delete legacy rows. Rows that cannot be assigned a `p
 ## Operator action when preflight fails
 
 Create or un-archive at least one project in the affected workspace, then re-run `prisma migrate deploy`. Do not rely on the migration to remove orphan data.
+
+## After deploy: cascade deletes (not part of migration)
+
+The migration does not delete rows. Foreign keys on `projectId` use `ON DELETE CASCADE` at runtime: deleting a `Project` removes that project's `VkWatchCredential`, `VkWatchCommunity` (and snapshots), and `MediaAsset` rows. See [`project-isolation-on-delete-cascade.md`](./project-isolation-on-delete-cascade.md).

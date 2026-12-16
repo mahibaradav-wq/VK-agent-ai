@@ -8,11 +8,16 @@ import {
   psqlFile,
   psqlQuery,
 } from "./migration-test-harness";
+import {
+  assertDatabaseResponsive,
+  assertIsolationPersistenceUnchanged,
+  captureIsolationPersistence,
+  ISOLATION_TABLES,
+  type IsolationTable,
+} from "./migration-persistence-snapshot";
 
 const ISOLATION_MIGRATION = "20261215220000_project_isolation_scope";
 const ISOLATION_SQL = `prisma/migrations/${ISOLATION_MIGRATION}/migration.sql`;
-
-const ISOLATION_TABLES = ["VkWatchCredential", "VkWatchCommunity", "MediaAsset"] as const;
 
 function applyMigrationsUntilIsolation(db: MigrationDb) {
   const dirs = readdirSync("prisma/migrations")
@@ -123,11 +128,11 @@ VALUES ('comm_orphan_1', 'ws_orphan_comm', 'vk', 'orphan_screen', 'Orphan commun
 `);
 }
 
-function countTable(db: MigrationDb, table: (typeof ISOLATION_TABLES)[number]): number {
+function countTable(db: MigrationDb, table: IsolationTable): number {
   return Number(psqlQuery(db, `SELECT count(*) FROM "${table}"`));
 }
 
-function projectIdColumnExists(db: MigrationDb, table: (typeof ISOLATION_TABLES)[number]): boolean {
+function projectIdColumnExists(db: MigrationDb, table: IsolationTable): boolean {
   return (
     Number(
       psqlQuery(
@@ -147,9 +152,9 @@ function assertNoIsolationSchemaChanges(db: MigrationDb) {
 function assertPreflightAbort(
   db: MigrationDb,
   options: {
-    table: (typeof ISOLATION_TABLES)[number];
+    table: IsolationTable;
     errorPattern: RegExp;
-    beforeCounts: Record<(typeof ISOLATION_TABLES)[number], number>;
+    before: ReturnType<typeof captureIsolationPersistence>;
   },
 ) {
   const result = psqlFile(db, ISOLATION_SQL, true);
@@ -157,10 +162,14 @@ function assertPreflightAbort(
   expect(result.stderr).toMatch(options.errorPattern);
   expect(result.stderr).toMatch(/project_isolation_migration/i);
 
+  const after = captureIsolationPersistence(db);
+  assertIsolationPersistenceUnchanged(options.before, after);
+
   for (const table of ISOLATION_TABLES) {
-    expect(countTable(db, table)).toBe(options.beforeCounts[table]);
+    expect(countTable(db, table)).toBe(JSON.parse(options.before.rows[table]).length);
   }
   assertNoIsolationSchemaChanges(db);
+  assertDatabaseResponsive(db);
 }
 
 describe("project isolation migration backfill", () => {
@@ -240,6 +249,10 @@ describe("project isolation migration backfill", () => {
         ),
       ),
     ).toBe(1);
+
+    for (const fk of ["MediaAsset_projectId_fkey", "VkWatchCredential_projectId_fkey", "VkWatchCommunity_projectId_fkey"]) {
+      expect(psqlQuery(db, `SELECT confdeltype::text FROM pg_constraint WHERE conname = '${fk}'`)).toBe("c");
+    }
   }, 60_000);
 
   it("preflight aborts when MediaAsset exists in a workspace without an active project", async () => {
@@ -248,17 +261,13 @@ describe("project isolation migration backfill", () => {
     applyMigrationsUntilIsolation(db);
     seedOrphanMediaAsset(db);
 
-    const beforeCounts = {
-      VkWatchCredential: countTable(db, "VkWatchCredential"),
-      VkWatchCommunity: countTable(db, "VkWatchCommunity"),
-      MediaAsset: countTable(db, "MediaAsset"),
-    };
-    expect(beforeCounts.MediaAsset).toBe(2);
+    const before = captureIsolationPersistence(db);
+    expect(JSON.parse(before.rows.MediaAsset)).toHaveLength(2);
 
     assertPreflightAbort(db, {
       table: "MediaAsset",
       errorPattern: /MediaAsset exists for a workspace with no active project/i,
-      beforeCounts,
+      before,
     });
   }, 60_000);
 
@@ -268,17 +277,13 @@ describe("project isolation migration backfill", () => {
     applyMigrationsUntilIsolation(db);
     seedOrphanVkWatchCredential(db);
 
-    const beforeCounts = {
-      VkWatchCredential: countTable(db, "VkWatchCredential"),
-      VkWatchCommunity: countTable(db, "VkWatchCommunity"),
-      MediaAsset: countTable(db, "MediaAsset"),
-    };
-    expect(beforeCounts.VkWatchCredential).toBe(1);
+    const before = captureIsolationPersistence(db);
+    expect(JSON.parse(before.rows.VkWatchCredential)).toHaveLength(1);
 
     assertPreflightAbort(db, {
       table: "VkWatchCredential",
       errorPattern: /VkWatchCredential exists for a workspace with no active project/i,
-      beforeCounts,
+      before,
     });
   }, 60_000);
 
@@ -288,17 +293,13 @@ describe("project isolation migration backfill", () => {
     applyMigrationsUntilIsolation(db);
     seedOrphanVkWatchCommunity(db);
 
-    const beforeCounts = {
-      VkWatchCredential: countTable(db, "VkWatchCredential"),
-      VkWatchCommunity: countTable(db, "VkWatchCommunity"),
-      MediaAsset: countTable(db, "MediaAsset"),
-    };
-    expect(beforeCounts.VkWatchCommunity).toBe(1);
+    const before = captureIsolationPersistence(db);
+    expect(JSON.parse(before.rows.VkWatchCommunity)).toHaveLength(1);
 
     assertPreflightAbort(db, {
       table: "VkWatchCommunity",
       errorPattern: /VkWatchCommunity exists for a workspace with no active project/i,
-      beforeCounts,
+      before,
     });
   }, 60_000);
 });
