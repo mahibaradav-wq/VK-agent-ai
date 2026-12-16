@@ -139,23 +139,21 @@ describe("Agent compose compensation", () => {
     expect((await service(ctx).usage(ctx.userId, ctx.workspaceId)).used).toBe(2);
   });
 
-  it("does not write COMPOSE_AGENT_POST when the final audit insert fails", async () => {
+  it("rolls Studio cards back and tears down the draft when COMPOSE_AGENT_POST audit fails", async () => {
     const ctx = await setup("compose-audit-fails");
     await expect(
       compose(ctx, {
         model: "auditLog",
         method: "create",
-        inTransaction: false,
+        inTransaction: true,
         when: (args) => args.data?.action === "COMPOSE_AGENT_POST",
       }),
     ).rejects.toThrow("injected_auditLog_create");
 
     expect(await prisma.auditLog.count({ where: { action: "COMPOSE_AGENT_POST", actorId: ctx.userId } })).toBe(0);
-    expect(await studioStatuses(ctx)).toEqual(["cancelled", "cancelled"]);
-    // Compensation must tear down the draft post and uploaded media even though studio clear already ran.
-    expect(await prisma.post.count({ where: { workspaceId: ctx.workspaceId } })).toBe(2);
-    expect(await prisma.mediaAsset.count({ where: { workspaceId: ctx.workspaceId } })).toBe(0);
-    expect(await prisma.aIRequest.count({ where: { workspaceId: ctx.workspaceId } })).toBe(0);
+    expect(await studioStatuses(ctx)).toEqual(["draft", "draft"]);
+    await expectNothingLeftBehind(ctx);
+    expect((await service(ctx).usage(ctx.userId, ctx.workspaceId)).used).toBe(2);
   });
 
   it("records a compensation failure without masking the original error or deleting the file", async () => {

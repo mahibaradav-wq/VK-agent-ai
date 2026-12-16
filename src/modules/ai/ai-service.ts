@@ -896,18 +896,11 @@ export function createAiService(
           }
         }
 
-        // Last writes before the post counts as persisted: compensation cannot restore cancelled
-        // Studio cards, and no audit may remain if a later step rolls the operation back.
-        await posts.clearUnscheduledStudioCards(userId, workspaceId, input.projectId, created.id);
-
-        await db.auditLog.create({
-          data: {
-            action: "COMPOSE_AGENT_POST",
-            entityType: "post",
-            entityId: created.id,
-            actorId: userId,
-            details: `${row.id}:${mediaIds.join(",")}`,
-          },
+        // Studio clear and compose audit share one transaction so a failed final audit rolls back
+        // cancelled cards; compensation never has to restore pre-compose Studio state.
+        await posts.finalizeAgentComposePersistence(userId, workspaceId, input.projectId, created.id, {
+          aiRequestId: row.id,
+          mediaIds,
         });
         postOperationPersisted = true;
         settlementAttempted = true;

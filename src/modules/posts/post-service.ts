@@ -53,6 +53,60 @@ const studioInFlightStatuses: PostStatus[] = ["queued", "publishing"];
 export function createPostService(db: PrismaClient) {
   const access = createAccessService(db);
 
+  function studioCardWhere(workspaceId: string, projectId: string, exceptPostId?: string) {
+    return {
+      workspaceId,
+      projectId,
+      status: { in: studioClearableStatuses },
+      schedule: null,
+      ...(exceptPostId ? { id: { not: exceptPostId } } : {}),
+    };
+  }
+
+  async function cancelUnscheduledStudioCardsTx(
+    tx: Prisma.TransactionClient,
+    workspaceId: string,
+    projectId: string,
+    exceptPostId?: string,
+  ): Promise<string[]> {
+    const candidateIds = await tx.post.findMany({
+      where: studioCardWhere(workspaceId, projectId, exceptPostId),
+      select: { id: true },
+    });
+    if (candidateIds.length === 0) {
+      return [];
+    }
+
+    const changed: string[] = [];
+    for (const candidate of candidateIds) {
+      const updated = await tx.post.updateMany({
+        where: { ...studioCardWhere(workspaceId, projectId), id: candidate.id },
+        data: { status: "cancelled" },
+      });
+      if (updated.count === 1) {
+        changed.push(candidate.id);
+      }
+    }
+    return changed;
+  }
+
+  async function writeClearStudioCardsAudit(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    projectId: string,
+    cancelledIds: string[],
+  ) {
+    await tx.auditLog.create({
+      data: {
+        action: "CLEAR_STUDIO_CARDS",
+        entityType: "project",
+        entityId: projectId,
+        actorId: userId,
+        details: cancelledIds.join(","),
+      },
+    });
+  }
+
   async function loadBoundProject(workspaceId: string, projectId: string) {
     const project = await db.project.findUnique({ where: { id: projectId } });
     assertActiveProject(workspaceId, project);
@@ -93,15 +147,7 @@ export function createPostService(db: PrismaClient) {
       return loadBoundPost(workspaceId, postId);
     },
 
-    studioCardWhere(workspaceId: string, projectId: string, exceptPostId?: string) {
-      return {
-        workspaceId,
-        projectId,
-        status: { in: studioClearableStatuses },
-        schedule: null,
-        ...(exceptPostId ? { id: { not: exceptPostId } } : {}),
-      };
-    },
+    studioCardWhere,
 
     async listStudioCards(userId: string, workspaceId: string, projectId?: string) {
       await access.requirePermission(userId, workspaceId, "post.view");
@@ -148,40 +194,41 @@ export function createPostService(db: PrismaClient) {
     async clearUnscheduledStudioCards(userId: string, workspaceId: string, projectId: string, exceptPostId?: string) {
       await access.requirePermission(userId, workspaceId, "post.update");
       await loadBoundProject(workspaceId, projectId);
-      let cancelledIds: string[] = [];
+      let cleared = 0;
       await db.$transaction(async (tx) => {
-        const candidateIds = await tx.post.findMany({
-          where: this.studioCardWhere(workspaceId, projectId, exceptPostId),
-          select: { id: true },
-        });
-        if (candidateIds.length === 0) return;
-
-        const changed: string[] = [];
-        for (const candidate of candidateIds) {
-          // `id` goes after the spread: studioCardWhere(..., exceptPostId) sets its own `id` filter.
-          const updated = await tx.post.updateMany({
-            where: { ...this.studioCardWhere(workspaceId, projectId), id: candidate.id },
-            data: { status: "cancelled" },
-          });
-          if (updated.count === 1) {
-            changed.push(candidate.id);
-          }
-        }
-        cancelledIds = changed;
-
+        const cancelledIds = await cancelUnscheduledStudioCardsTx(tx, workspaceId, projectId, exceptPostId);
         if (cancelledIds.length > 0) {
-          await tx.auditLog.create({
-            data: {
-              action: "CLEAR_STUDIO_CARDS",
-              entityType: "project",
-              entityId: projectId,
-              actorId: userId,
-              details: cancelledIds.join(","),
-            },
-          });
+          await writeClearStudioCardsAudit(tx, userId, projectId, cancelledIds);
+          cleared = cancelledIds.length;
         }
       });
-      return cancelledIds.length;
+      return cleared;
+    },
+
+    async finalizeAgentComposePersistence(
+      userId: string,
+      workspaceId: string,
+      projectId: string,
+      exceptPostId: string,
+      audit: { aiRequestId: string; mediaIds: string[] },
+    ) {
+      await access.requirePermission(userId, workspaceId, "post.update");
+      await loadBoundProject(workspaceId, projectId);
+      await db.$transaction(async (tx) => {
+        const cancelledIds = await cancelUnscheduledStudioCardsTx(tx, workspaceId, projectId, exceptPostId);
+        if (cancelledIds.length > 0) {
+          await writeClearStudioCardsAudit(tx, userId, projectId, cancelledIds);
+        }
+        await tx.auditLog.create({
+          data: {
+            action: "COMPOSE_AGENT_POST",
+            entityType: "post",
+            entityId: exceptPostId,
+            actorId: userId,
+            details: `${audit.aiRequestId}:${audit.mediaIds.join(",")}`,
+          },
+        });
+      });
     },
 
     async collapseStudioPile(userId: string, workspaceId: string, projectId?: string) {
