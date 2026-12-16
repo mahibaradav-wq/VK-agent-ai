@@ -33,6 +33,10 @@ export type PublishJobRecord = Prisma.PublishJobGetPayload<{ include: typeof job
 
 const enqueueableTargetStatuses = ["approved", "scheduled", "failed", "queued"] as const;
 
+export const AUTHORIZE_MANUAL_RESEND_ACTION = "AUTHORIZE_MANUAL_RESEND";
+
+const TELEGRAM_PARTIAL_CODE = "telegram_partial";
+
 const postLoadInclude = {
   targets: true,
   versions: { orderBy: { number: "desc" as const } },
@@ -418,6 +422,158 @@ export function createPublishService(
       });
 
       return loadBoundPost(workspaceId, postId);
+    },
+
+    async authorizeManualResend(
+      userId: string,
+      workspaceId: string,
+      input: {
+        targetId: string;
+        publishAttemptId: string;
+        checkedPlatformAbsence: boolean;
+        acknowledgeDuplicateRisk: boolean;
+      },
+    ) {
+      const membership = await access.requirePermission(userId, workspaceId, "post.update");
+      if (membership.role !== "Owner" && membership.role !== "Admin") {
+        throw new AccessError(403, "Разрешить повтор могут только Owner и Admin.");
+      }
+      if (!input.checkedPlatformAbsence || !input.acknowledgeDuplicateRisk) {
+        throw new AccessError(400, "Нужно подтвердить проверку площадки и риск дубликата.");
+      }
+
+      const target = await db.postTarget.findUnique({
+        where: { id: input.targetId },
+        include: { post: { include: { project: true, targets: true } } },
+      });
+      assertWorkspaceBound(workspaceId, target, "Цель публикации");
+      assertActiveProject(workspaceId, target.post.project);
+
+      const existingAuth = await db.auditLog.findFirst({
+        where: { action: AUTHORIZE_MANUAL_RESEND_ACTION, entityId: input.publishAttemptId },
+      });
+      if (existingAuth) {
+        throw new AccessError(409, "Повтор для этой попытки уже разрешён.");
+      }
+
+      if (target.status === "published" || target.status === "cancelled") {
+        throw new AccessError(409, "Цель уже завершена — повтор запрещён.");
+      }
+      if (target.status !== "requires_manual_check") {
+        throw new AccessError(409, "Повтор разрешён только для цели с неопределённым результатом.");
+      }
+      if (isVkManualPhoto(null, target.lastError)) {
+        throw new AccessError(400, "Для ручной выкладки ВК автоматический повтор недоступен.");
+      }
+
+      const attempt = await db.publishAttempt.findUnique({
+        where: { id: input.publishAttemptId },
+        include: { job: true },
+      });
+      if (!attempt || attempt.targetId !== target.id) {
+        throw new AccessError(400, "Попытка публикации не найдена.");
+      }
+      if (attempt.job.workspaceId !== workspaceId || attempt.job.postId !== target.postId) {
+        throw new AccessError(400, "Попытка не относится к этой публикации.");
+      }
+      if (attempt.kind !== "unknown") {
+        throw new AccessError(400, "Повтор разрешён только после unknown-попытки.");
+      }
+      if (
+        attempt.errorCode === TELEGRAM_PARTIAL_CODE ||
+        attempt.errorCode === "vk_manual_photo" ||
+        isVkManualPhoto(attempt.errorCode, attempt.errorMessage)
+      ) {
+        throw new AccessError(400, "Для этой ситуации автоматический повтор недоступен.");
+      }
+
+      const latestUnknown = await db.publishAttempt.findFirst({
+        where: { targetId: target.id, kind: "unknown" },
+        orderBy: [{ finishedAt: "desc" }, { attemptNumber: "desc" }],
+      });
+      if (!latestUnknown || latestUnknown.id !== attempt.id) {
+        throw new AccessError(409, "Указана устаревшая попытка — есть более новая с неопределённым результатом.");
+      }
+
+      const inFlightJob = await db.publishJob.findFirst({
+        where: {
+          postId: target.postId,
+          status: { in: ["claimed", "processing"] },
+        },
+      });
+      if (inFlightJob) {
+        throw new AccessError(409, "Задача публикации сейчас обрабатывается. Дождитесь завершения.");
+      }
+
+      const result = await db.$transaction(async (tx) => {
+        const dupAudit = await tx.auditLog.findFirst({
+          where: { action: AUTHORIZE_MANUAL_RESEND_ACTION, entityId: attempt.id },
+        });
+        if (dupAudit) {
+          throw new AccessError(409, "Повтор для этой попытки уже разрешён.");
+        }
+
+        const moved = await tx.postTarget.updateMany({
+          where: { id: target.id, status: "requires_manual_check" },
+          data: {
+            status: "queued",
+            lastError: `manual_resend:${attempt.id}`,
+          },
+        });
+        if (moved.count !== 1) {
+          throw new AccessError(409, "Статус цели изменился. Обновите страницу.");
+        }
+
+        const job = await tx.publishJob.findFirst({
+          where: { postId: target.postId },
+          orderBy: { createdAt: "desc" },
+        });
+        let jobId: string | null = job?.id ?? null;
+        if (job && !isActiveJob(job.status)) {
+          await tx.publishJob.update({
+            where: { id: job.id },
+            data: {
+              status: "pending",
+              nextAttemptAt: null,
+              claimedAt: null,
+              claimedBy: null,
+              lastError: null,
+            },
+          });
+          jobId = job.id;
+        } else if (job && job.status === "pending") {
+          jobId = job.id;
+        }
+
+        const audit = await tx.auditLog.create({
+          data: {
+            action: AUTHORIZE_MANUAL_RESEND_ACTION,
+            entityType: "publish_attempt",
+            entityId: attempt.id,
+            actorId: userId,
+            details: JSON.stringify({
+              workspaceId,
+              postId: target.postId,
+              targetId: target.id,
+              platform: target.platform,
+              priorTargetStatus: "requires_manual_check",
+              publishAttemptId: attempt.id,
+              explicitUserAcknowledgement: true,
+              jobId,
+            }),
+          },
+        });
+
+        const targets = await tx.postTarget.findMany({ where: { postId: target.postId } });
+        await tx.post.update({
+          where: { id: target.postId },
+          data: { status: aggregatePostStatus(targets) },
+        });
+
+        return { jobId, auditId: audit.id, postId: target.postId, platform: target.platform };
+      });
+
+      return result;
     },
 
     async publishNow(userId: string, workspaceId: string, postId: string) {

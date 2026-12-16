@@ -49,13 +49,16 @@ export default async function PostEditorPage({ params }: { params: Promise<{ id:
     const audit = await collab.listAudit(session.user.id, activeMembership.workspaceId, post.id);
     const canEdit =
       hasPermission(activeMembership.role, "post.update") && !lockedStatuses.includes(post.status);
+    const hasQueuedAuthorizedTarget = post.targets.some((target) => target.status === "queued");
     const canEnqueue =
       hasPermission(activeMembership.role, "post.update") &&
-      ["approved", "scheduled", "failed"].includes(post.status);
+      (["approved", "scheduled", "failed"].includes(post.status) || hasQueuedAuthorizedTarget);
     const canPublishNow =
       hasPermission(activeMembership.role, "post.approve") &&
       hasPermission(activeMembership.role, "post.update") &&
-      ["draft", "pending_approval", "approved", "scheduled", "failed", "requires_manual_check"].includes(post.status);
+      ["draft", "pending_approval", "approved", "scheduled", "failed"].includes(post.status);
+    const canAuthorizeManualResend =
+      activeMembership.role === "Owner" || activeMembership.role === "Admin";
 
     return (
       <>
@@ -87,11 +90,23 @@ export default async function PostEditorPage({ params }: { params: Promise<{ id:
             }
             mediaIds={post.media.map((item) => item.mediaId)}
             canConfirmManualVk={hasPermission(activeMembership.role, "post.update")}
-            targets={post.targets.map((target) => ({
-              platform: target.platform,
-              status: target.status,
-              lastError: target.lastError,
-            }))}
+            postTitle={version?.title ?? ""}
+            canAuthorizeManualResend={canAuthorizeManualResend}
+            targets={post.targets.map((target) => {
+              const unknownAttempt =
+                job?.attempts
+                  .filter((attempt) => attempt.targetId === target.id && attempt.kind === "unknown")
+                  .sort((left, right) => right.attemptNumber - left.attemptNumber)[0] ?? null;
+              return {
+                id: target.id,
+                platform: target.platform,
+                status: target.status,
+                lastError: target.lastError,
+                unknownAttemptId: unknownAttempt?.id ?? null,
+                unknownAttemptAt: unknownAttempt?.finishedAt.toISOString() ?? null,
+                unknownAttemptErrorCode: unknownAttempt?.errorCode ?? null,
+              };
+            })}
             job={
               job
                 ? {
