@@ -1,4 +1,4 @@
-# Ручное разрешение повторной отправки (P2 / P2.1 / P2.2)
+# Ручное разрешение повторной отправки (P2 / P2.1 / P2.2 / P2.3)
 
 После неопределённого результата публикации (`requires_manual_check`) автоматический повтор **заблокирован** (P1). Пользователь может **явно разрешить** повтор **одной цели**, проверив площадку вручную.
 
@@ -31,7 +31,18 @@ FOR UPDATE
 
 Конкурирующие транзакции сериализуются через `FOR UPDATE`. При `P2034` (serialization failure) authorize и claim повторяются до 4 раз; конфликт **не** маскируется успехом.
 
-Тестовые барьеры: `setPublishCoordination({ pauseAfterPublishJobLock })` — только в тестах, между lock и мутацией.
+Тестовые барьеры: `setPublishCoordination({ afterPublishJobLock })` + `createPublishConcurrencyGate()` — только в тестах; порядок операций подтверждается сигналом «lock взят», без `setTimeout`.
+
+## Целостность версии (P2.3)
+
+Разрешение и повтор привязаны к **`PublishJob.postVersionId`** той попытки, где возник `unknown`:
+
+- `authorizeManualResend` сравнивает текущую `PostVersion` с `attempt.job.postVersionId` (до транзакции, после `FOR UPDATE` и после тестового барьера).
+- `enqueue` при manual resend использует **idempotencyKey** исходной версии (`post:<id>:version:<versionId>`), не создаёт новую задачу для другой версии.
+- Если текст публикации изменился (`saveDraft` создал новую версию) → **`409`** `MANUAL_RESEND_VERSION_MISMATCH` до постановки в очередь; pending-маркер и аудит не теряются, orphan job не создаётся.
+- Worker всегда отправляет контент из `job.postVersionId` (исходная версия), а не «тихо» подменённый черновик.
+
+См. также `docs/publish-post-versions.md`.
 
 ## Target-specific разрешение (P2.1)
 
@@ -54,6 +65,7 @@ FOR UPDATE
 | Повторное подтверждение той же попытки | `409` (аудит уже есть) |
 | Job в `claimed` / `processing` при authorize | `409` внутри транзакции под lock |
 | Устаревший `publishAttemptId` | `409` |
+| Изменена версия после `unknown` | `409` (версия не совпадает с job попытки) |
 
 ## Пользовательский сценарий
 
@@ -69,7 +81,7 @@ FOR UPDATE
 
 ## Аудит
 
-`AUTHORIZE_MANUAL_RESEND`, `entityId = publishAttemptId`, в `details`: `dispatchDeferred: true`.
+`AUTHORIZE_MANUAL_RESEND`, `entityId = publishAttemptId`, в `details`: `dispatchDeferred: true`, `postVersionId`.
 
 ## Тесты
 
@@ -77,8 +89,9 @@ FOR UPDATE
 | --- | --- |
 | `publish-manual-resend.test.ts` | сценарии P2 |
 | `publish-manual-resend-isolation.test.ts` | изоляция целей P2.1 |
-| `publish-manual-resend-concurrency.test.ts` | interleaving authorize / enqueue / claim / processJob P2.2 |
-| `e2e/manual-resend.spec.ts` | UI: отмена, чекбоксы, нет авто-публикации |
+| `publish-manual-resend-concurrency.test.ts` | interleaving authorize / enqueue / claim (детерминированные gate) |
+| `publish-manual-resend-version.test.ts` | смена версии до/после authorize, enqueue, гонка под lock |
+| `e2e/manual-resend.spec.ts` | UI: Owner/Editor, версия, enqueue одной цели |
 
 ## Связь с P1
 

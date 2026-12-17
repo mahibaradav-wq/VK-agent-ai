@@ -1,5 +1,12 @@
+import type { PrismaClient } from "@prisma/client";
+
+import { AccessError } from "@/modules/access/permissions";
+
 export const MANUAL_RESEND_MARKER_PREFIX = "manual_resend:";
 export const MANUAL_RESEND_PENDING_PREFIX = "manual_resend_pending:";
+
+export const MANUAL_RESEND_VERSION_MISMATCH =
+  "Содержимое публикации изменилось после неопределённого результата. Повтор разрешён только для той версии, при отправке которой возник неопределённый исход.";
 
 export function manualResendAttemptId(lastError: string | null | undefined): string | null {
   if (!lastError?.startsWith(MANUAL_RESEND_MARKER_PREFIX)) {
@@ -58,4 +65,62 @@ export function postHasPendingManualResend(targets: PublishTargetRow[]) {
 
 export function postHasManualResendQueuedForWorker(targets: PublishTargetRow[]) {
   return targets.some(isManualResendQueuedTarget);
+}
+
+export function activePostVersion(versions: Array<{ id: string; supersededAt: Date | null }>) {
+  return versions.find((version) => !version.supersededAt) ?? versions[0] ?? null;
+}
+
+export function manualResendAttemptIdsFromTargets(targets: PublishTargetRow[]) {
+  const ids = new Set<string>();
+  for (const target of targets) {
+    const queued = manualResendAttemptId(target.lastError);
+    const pending = manualResendPendingAttemptId(target.lastError);
+    if (queued) {
+      ids.add(queued);
+    }
+    if (pending) {
+      ids.add(pending);
+    }
+  }
+  return [...ids];
+}
+
+export async function loadManualResendVersionBinding(
+  db: Pick<PrismaClient, "publishAttempt">,
+  postId: string,
+  targets: PublishTargetRow[],
+) {
+  const attemptIds = manualResendAttemptIdsFromTargets(targets);
+  if (attemptIds.length === 0) {
+    throw new AccessError(400, "Нет целей с разрешённым повтором.");
+  }
+  const attempts = await db.publishAttempt.findMany({
+    where: { id: { in: attemptIds } },
+    include: { job: { select: { id: true, postId: true, postVersionId: true } } },
+  });
+  if (attempts.length !== attemptIds.length) {
+    throw new AccessError(409, "Попытка повторной отправки не найдена.");
+  }
+  const versionIds = new Set(attempts.map((attempt) => attempt.job.postVersionId));
+  const jobIds = new Set(attempts.map((attempt) => attempt.job.id));
+  if (versionIds.size !== 1 || jobIds.size !== 1) {
+    throw new AccessError(409, "Разрешённые повторы относятся к разным версиям публикации.");
+  }
+  const jobId = [...jobIds][0]!;
+  const postVersionId = [...versionIds][0]!;
+  if (attempts.some((attempt) => attempt.job.postId !== postId)) {
+    throw new AccessError(409, "Попытка не относится к этой публикации.");
+  }
+  return { jobId, postVersionId };
+}
+
+export function assertManualResendVersionCurrent(
+  versions: Array<{ id: string; supersededAt: Date | null }>,
+  expectedVersionId: string,
+) {
+  const current = activePostVersion(versions);
+  if (!current || current.id !== expectedVersionId) {
+    throw new AccessError(409, MANUAL_RESEND_VERSION_MISMATCH);
+  }
 }

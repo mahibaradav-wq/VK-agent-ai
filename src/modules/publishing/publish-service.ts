@@ -10,8 +10,10 @@ import { copyForPlatform } from "@/modules/posts/variants";
 import { aggregatePostStatus } from "@/modules/publishing/aggregate";
 import { defaultBackoffMs, nextBackoffMs } from "@/modules/publishing/backoff";
 import {
+  assertManualResendVersionCurrent,
   isManualResendPendingTarget,
   isManualResendQueuedTarget,
+  loadManualResendVersionBinding,
   manualResendAttemptId,
   manualResendMarker,
   manualResendPendingAttemptId,
@@ -343,7 +345,16 @@ export function createPublishService(
     if (post.status === "publishing") {
       throw new AccessError(403, "Публикация уже обрабатывается.");
     }
-    await assertApprovedVersion(db, post);
+
+    const manualResendOnly = postHasPendingManualResend(post.targets);
+    const manualBinding = manualResendOnly
+      ? await loadManualResendVersionBinding(db, post.id, post.targets)
+      : null;
+    if (manualBinding) {
+      assertManualResendVersionCurrent(post.versions, manualBinding.postVersionId);
+    } else {
+      await assertApprovedVersion(db, post);
+    }
 
     const retryable = selectTargetsForEnqueue(post.targets);
     if (retryable.length === 0) {
@@ -355,20 +366,39 @@ export function createPublishService(
           : "Нет целей, которые можно поставить в очередь. Успешные и неопределённые цели повторно не отправляются.",
       );
     }
-
-    const manualResendOnly = postHasPendingManualResend(post.targets);
-    const key = jobKey(post.id, version.id);
+    const key = manualBinding ? jobKey(post.id, manualBinding.postVersionId) : jobKey(post.id, version.id);
 
     const result = await db.$transaction(async (tx) => {
       const existing = await tx.publishJob.findUnique({ where: { idempotencyKey: key } });
+      if (manualResendOnly && manualBinding) {
+        const freshPost = await tx.post.findUnique({
+          where: { id: post.id },
+          include: { versions: { orderBy: { number: "desc" } } },
+        });
+        if (!freshPost) {
+          throw new AccessError(404, "Публикация не найдена.");
+        }
+        assertManualResendVersionCurrent(freshPost.versions, manualBinding.postVersionId);
+      }
       if (existing) {
         const locked = await lockPublishJobById(tx, existing.id);
+        if (locked) {
+          const coordination = getPublishCoordination();
+          await coordination?.afterPublishJobLock?.(locked);
+          await coordination?.pauseAfterPublishJobLock?.();
+        }
         if (locked && isPublishJobBlockingManualAuthorize(locked)) {
           throw new AccessError(409, "Задача публикации сейчас обрабатывается. Повторите enqueue позже.");
         }
         if (manualResendOnly) {
           await promoteAuthorizedManualResendTargets(tx, post.id);
         }
+      }
+      if (manualResendOnly && !existing) {
+        throw new AccessError(
+          409,
+          "Задача повторной отправки для разрешённой версии не найдена. Возможно, изменилось содержимое публикации.",
+        );
       }
       if (existing && isActiveJob(existing.status) && !manualResendOnly) {
         return { job: existing, created: false as const, dispatch: existing.status === "pending" };
@@ -390,6 +420,9 @@ export function createPublishService(
       }
 
       if (existing) {
+        if (manualResendOnly) {
+          await promoteAuthorizedManualResendTargets(tx, post.id);
+        }
         const job = await tx.publishJob.update({
           where: { id: existing.id },
           data: {
@@ -412,6 +445,13 @@ export function createPublishService(
           },
         });
         return { job, created: false as const, dispatch: true as const };
+      }
+
+      if (manualResendOnly) {
+        throw new AccessError(
+          409,
+          "Повторная отправка после unknown привязана к исходной версии. Создание новой задачи запрещено.",
+        );
       }
 
       try {
@@ -565,7 +605,9 @@ export function createPublishService(
 
       const target = await db.postTarget.findUnique({
         where: { id: input.targetId },
-        include: { post: { include: { project: true, targets: true } } },
+        include: {
+          post: { include: { project: true, targets: true, versions: { orderBy: { number: "desc" } } } },
+        },
       });
       assertWorkspaceBound(workspaceId, target, "Цель публикации");
       assertActiveProject(workspaceId, target.post.project);
@@ -618,6 +660,7 @@ export function createPublishService(
       if (!latestUnknown || latestUnknown.id !== attempt.id) {
         throw new AccessError(409, "Указана устаревшая попытка — есть более новая с неопределённым результатом.");
       }
+      assertManualResendVersionCurrent(target.post.versions, attempt.job.postVersionId);
 
       const coordination = getPublishCoordination();
       const maxSerializeAttempts = 4;
@@ -632,7 +675,26 @@ export function createPublishService(
               throw new AccessError(409, "Задача публикации сейчас обрабатывается. Дождитесь завершения.");
             }
 
+            const freshPost = await tx.post.findUnique({
+              where: { id: target.postId },
+              include: { versions: { orderBy: { number: "desc" } } },
+            });
+            if (!freshPost) {
+              throw new AccessError(404, "Публикация не найдена.");
+            }
+            assertManualResendVersionCurrent(freshPost.versions, attempt.job.postVersionId);
+
+            await coordination?.afterPublishJobLock?.(locked);
             await coordination?.pauseAfterPublishJobLock?.();
+
+            const freshPostAfterHold = await tx.post.findUnique({
+              where: { id: target.postId },
+              include: { versions: { orderBy: { number: "desc" } } },
+            });
+            if (!freshPostAfterHold) {
+              throw new AccessError(404, "Публикация не найдена.");
+            }
+            assertManualResendVersionCurrent(freshPostAfterHold.versions, attempt.job.postVersionId);
 
             const dupAudit = await tx.auditLog.findFirst({
               where: { action: AUTHORIZE_MANUAL_RESEND_ACTION, entityId: attempt.id },
@@ -671,6 +733,7 @@ export function createPublishService(
                   platform: target.platform,
                   priorTargetStatus: "requires_manual_check",
                   publishAttemptId: attempt.id,
+                  postVersionId: attempt.job.postVersionId,
                   explicitUserAcknowledgement: true,
                   jobId,
                   dispatchDeferred: true,
@@ -785,6 +848,7 @@ export function createPublishService(
             if (!locked || !isPublishJobClaimable(locked, at)) {
               return null;
             }
+            await coordination?.afterPublishJobLock?.(locked);
             await coordination?.pauseAfterPublishJobLock?.();
             await tx.publishJob.update({
               where: { id: jobId },
