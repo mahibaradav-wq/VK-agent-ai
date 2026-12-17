@@ -5,7 +5,7 @@
 | **Branch** | `cursor/pr78-pr80-integration-ee77` |
 | **PR** | [#81](https://github.com/mahibaradav-wq/VK-agent-ai/pull/81) (Open, Draft, base `main`, not merged) |
 | **Initial SHA** | `0a9e98807421e69a94763084083fa137ff806a64` |
-| **Final SHA** | `8fe57b19b1d5c267abf65d99ad1c06081f9364f1` |
+| **Final SHA** | `2e1127e` (full: `git rev-parse HEAD` on branch; P2.4 code in `8fe57b1`) |
 | **Mode** | Cursor Cloud Agent |
 
 ## Model availability (§3)
@@ -138,10 +138,10 @@ Executed locally on final SHA `8fe57b1` before push (counts match post-commit tr
 
 ## CI and VPS Readiness
 
-Recorded on final SHA after push (update links in release notes):
+On head SHA `2e1127e` (includes P2.4 doc SHA note):
 
-- CI / Test — required green on exact head SHA.
-- VPS readiness / Readiness checks — required green on exact head SHA.
+- [CI / Test — success](https://github.com/mahibaradav-wq/VK-agent-ai/actions/runs/50147695756)
+- [VPS readiness — success](https://github.com/mahibaradav-wq/VK-agent-ai/actions/runs/50147695721)
 
 ## Remaining risks
 
