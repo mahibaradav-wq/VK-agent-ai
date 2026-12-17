@@ -120,6 +120,7 @@ check_vps_syntax() {
     scripts/vps-rollback.sh \
     scripts/tests/vps-ops.test.sh \
     scripts/test-full.sh
+    scripts/check-docker-image-composition.sh
 }
 
 check_no_tracked_secrets() {
@@ -150,3 +151,4 @@ run_stage "9. Production build" npm run build
 run_stage "10. Playwright E2E" npm run test:e2e
 run_stage "11. VPS shell syntax (bash -n)" check_vps_syntax
 run_stage "12. Tracked secrets scan" check_no_tracked_secrets
+run_stage "13. Docker image composition (static)" bash scripts/check-docker-image-composition.sh
