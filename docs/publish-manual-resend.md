@@ -1,4 +1,4 @@
-# Ручное разрешение повторной отправки (P2 / P2.1 / P2.2 / P2.3 / P2.3.1)
+# Ручное разрешение повторной отправки (P2 / P2.1 / P2.2 / P2.3 / P2.3.1 / P2.3.2)
 
 После неопределённого результата публикации (`requires_manual_check`) автоматический повтор **заблокирован** (P1). Пользователь может **явно разрешить** повтор **одной цели**, проверив площадку вручную.
 
@@ -86,6 +86,9 @@ FOR UPDATE
 1. «Проверить площадку и разрешить повтор» → чекбоксы → **Подтвердить разрешение**.
 2. Баннер: повтор разрешён, **поставьте в очередь** отдельно (`router.refresh()` после Server Action, без перезагрузки страницы).
 3. **Поставить в очередь** — только тогда worker может отправить разрешённую цель; состояние job/целей обновляется так же без reload.
+4. После promote (`manual_resend:` + job `pending`) кнопка «Поставить в очередь» **скрывается** (`postManualResendNeedsEnqueue`); показывается инфо-баннер. Повторный HTTP `enqueuePost` идемпотентен (тот же `PublishJob`), но UI не предлагает лишнее действие.
+
+**Owner / Editor:** разрешить повтор — только Owner/Admin (`authorizeManualResendPost`). Поставить в очередь после разрешения может любой с `post.update` (в т.ч. Editor) — проверено Vitest и Playwright HTTP.
 
 Отмена диалога не меняет БД.
 
@@ -107,6 +110,7 @@ FOR UPDATE
 | `publish-manual-resend-version.test.ts` | смена версии до/после authorize, enqueue, сериализация с `saveDraft` |
 | `publish-manual-resend-actions.test.ts` | Server Action `authorizeManualResendPost` (Owner/Editor/чужой workspace) |
 | `e2e/manual-resend.spec.ts` | UI без reload: authorize → pending → enqueue; Editor; version mismatch |
+| `e2e/manual-resend-server-actions.spec.ts` | HTTP `Next-Action`: Editor/anon/stale/foreign/tamper |
 
 ## Связь с P1
 

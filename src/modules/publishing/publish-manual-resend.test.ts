@@ -6,6 +6,11 @@ import { createCollaborationService } from "@/modules/collaboration/collaboratio
 import { createPostService } from "@/modules/posts/post-service";
 import { createProjectService } from "@/modules/projects/project-service";
 import {
+  manualResendMarker,
+  manualResendPendingMarker,
+  postManualResendNeedsEnqueue,
+} from "@/modules/publishing/manual-resend";
+import {
   AUTHORIZE_MANUAL_RESEND_ACTION,
   createPublishService,
 } from "@/modules/publishing/publish-service";
@@ -570,5 +575,24 @@ describe("authorizeManualResend (P2)", () => {
       where: { action: AUTHORIZE_MANUAL_RESEND_ACTION, entityId: attempt!.id },
     });
     expect(dupAudit).toBe(1);
+  });
+
+  it("postManualResendNeedsEnqueue hides enqueue while job is pending", () => {
+    const attemptId = "att-1";
+    const targets = [
+      {
+        id: "t1",
+        status: "queued",
+        lastError: manualResendMarker(attemptId),
+      },
+    ];
+    expect(postManualResendNeedsEnqueue(targets, { status: "pending" })).toBe(false);
+    expect(postManualResendNeedsEnqueue(targets, { status: "failed" })).toBe(true);
+    expect(
+      postManualResendNeedsEnqueue(
+        [{ id: "t2", status: "requires_manual_check", lastError: manualResendPendingMarker(attemptId) }],
+        { status: "pending" },
+      ),
+    ).toBe(true);
   });
 });

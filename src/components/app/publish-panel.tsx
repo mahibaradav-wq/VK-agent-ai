@@ -3,6 +3,7 @@ import { EnqueueForm } from "@/components/app/enqueue-form";
 import { ManualResendAuthorization } from "@/components/app/manual-resend-authorization";
 import { VkManualFallback } from "@/components/app/vk-manual-fallback";
 import { StatusBanner } from "@/components/ui/status-banner";
+import { isManualResendQueuedTarget } from "@/modules/publishing/manual-resend";
 import { isVkManualPhoto } from "@/modules/social/vk-manual";
 
 export function PublishPanel({
@@ -99,6 +100,16 @@ export function PublishPanel({
             начнётся.
           </StatusBanner>
         ))}
+      {targets.filter(isManualResendQueuedTarget).map((target) => (
+        <StatusBanner key={`queued-${target.id}`} tone="info">
+          {target.platform}: повтор поставлен в очередь
+          {job?.status === "pending"
+            ? " — worker отправит разрешённую цель. Повторно нажимать «Поставить в очередь» не нужно."
+            : job?.status === "claimed" || job?.status === "processing"
+              ? " — задача сейчас обрабатывается."
+              : "."}
+        </StatusBanner>
+      ))}
       <p className="text-sm text-ink/70">
         Цели: {targets.map((target) => `${target.platform}:${target.status}`).join(", ") || "не выбраны"}
       </p>

@@ -388,6 +388,51 @@ describe("manual resend atomic coordination (P2.2 / P2.3 gates)", () => {
     expect(await prisma.auditLog.count({ where: { action: AUTHORIZE_MANUAL_RESEND_ACTION, entityId: attempt.id } })).toBe(0);
   });
 
+  it("15: Owner authorize while Editor enqueue waits on Post lock", async () => {
+    const owner = await registerOwner("owner-editor");
+    const { target, attempt, publishing } = await unknownVk(owner);
+    const editorEmail = email("editor-par");
+    expect((await auth.register(editorEmail, "password123")).ok).toBe(true);
+    const editor = await prisma.user.findUniqueOrThrow({
+      where: { email: editorEmail.trim().toLowerCase() },
+    });
+    const { createWorkspaceService } = await import("@/modules/workspaces/workspace-service");
+    await createWorkspaceService(prisma).addMember(owner.userId, owner.workspaceId, editorEmail, "Editor");
+    const holderGate = createPublishConcurrencyGate();
+    setPublishCoordination({
+      onPublishJobLocked: async () => {
+        holderGate.signalArrived();
+        await holderGate.hold;
+      },
+    });
+    const authPromise = publishing.authorizeManualResend(owner.userId, owner.workspaceId, authorizeBody(target.id, attempt.id));
+    await holderGate.waitArrived();
+    const holderPid = getPublishCoordination()?.holderBackendPid;
+    expect(holderPid).toBeGreaterThan(0);
+    const editorPosts = createPostService(prisma);
+    const draftPromise = editorPosts.saveDraft(editor.id, owner.workspaceId, target.postId, {
+      title: "Редактор",
+      body: "Параллельная правка",
+      platforms: ["vk"],
+      mediaIds: [],
+    });
+    let blocked = 0;
+    for (let i = 0; i < 500; i += 1) {
+      blocked = await countSessionsBlockedBy(prisma, holderPid!);
+      if (blocked > 0) {
+        break;
+      }
+      await new Promise<void>((resolve) => {
+        setImmediate(resolve);
+      });
+    }
+    expect(blocked).toBeGreaterThan(0);
+    holderGate.release();
+    await authPromise;
+    await draftPromise;
+    expect(await prisma.auditLog.count({ where: { action: AUTHORIZE_MANUAL_RESEND_ACTION, entityId: attempt.id } })).toBe(1);
+  });
+
   it("14: authorize + enqueue sends only authorized target", async () => {
     const owner = await registerOwner("only-one");
     const { job, target, attempt, vk, publishing } = await unknownVk(owner);

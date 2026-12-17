@@ -67,6 +67,27 @@ export function postHasManualResendQueuedForWorker(targets: PublishTargetRow[]) 
   return targets.some(isManualResendQueuedTarget);
 }
 
+const activeManualResendJobStatuses = ["pending", "claimed", "processing"] as const;
+
+/** Show «Поставить в очередь» for manual resend: pending marker, or queued target while job is not already running. */
+export function postManualResendNeedsEnqueue(
+  targets: PublishTargetRow[],
+  job: { status: string } | null,
+) {
+  if (targets.some(isManualResendPendingTarget)) {
+    return true;
+  }
+  if (!targets.some(isManualResendQueuedTarget)) {
+    return false;
+  }
+  if (!job) {
+    return true;
+  }
+  return !activeManualResendJobStatuses.includes(
+    job.status as (typeof activeManualResendJobStatuses)[number],
+  );
+}
+
 export function activePostVersion(versions: Array<{ id: string; supersededAt: Date | null }>) {
   return versions.find((version) => !version.supersededAt) ?? versions[0] ?? null;
 }

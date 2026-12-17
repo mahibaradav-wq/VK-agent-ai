@@ -45,6 +45,8 @@ test.describe("manual resend UI (P2.3)", () => {
     await page.getByRole("button", { name: /поставить в очередь/i }).click();
     await expect(page.getByText("Задача поставлена в очередь", { exact: false })).toBeVisible({ timeout: 15_000 });
     await expect(page.getByText(/Задача: pending/i)).toBeVisible();
+    await expect(page.getByText(/повтор поставлен в очередь/i)).toBeVisible();
+    await expect(page.getByRole("button", { name: /поставить в очередь/i })).toHaveCount(0);
     expect((await fixture.readTarget()).lastError).toMatch(/^manual_resend:/);
     expect(fixture.vkAdapter.calls).toBe(1);
   });
