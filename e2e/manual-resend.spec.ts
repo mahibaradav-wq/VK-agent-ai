@@ -1,9 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { AccessError } from "../src/modules/access/permissions";
-import { createPublishService } from "../src/modules/publishing/publish-service";
 import { MANUAL_RESEND_VERSION_MISMATCH } from "../src/modules/publishing/manual-resend";
-import { prisma } from "../src/server/db/prisma";
 import { seedManualResendPost } from "./manual-resend-seed";
 
 async function login(page: Page, email: string, password: string) {
@@ -39,13 +36,20 @@ test.describe("manual resend UI (P2.3)", () => {
     await page.getByLabel(/риск дубликата/i).check();
     await confirmButton.click();
     await expect(page.getByText(/повтор разрешён/i)).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText(/Поставьте публикацию в очередь/i)).toBeVisible();
     expect((await fixture.readTarget()).lastError).toMatch(/^manual_resend_pending:/);
     expect(await fixture.auditCount()).toBe(1);
     expect(fixture.vkAdapter.calls).toBe(1);
     await expect(page.getByRole("button", { name: /разрешить повтор/i })).toHaveCount(0);
+
+    await page.getByRole("button", { name: /поставить в очередь/i }).click();
+    await expect(page.getByText("Задача поставлена в очередь", { exact: false })).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText(/Задача: pending/i)).toBeVisible();
+    expect((await fixture.readTarget()).lastError).toMatch(/^manual_resend:/);
+    expect(fixture.vkAdapter.calls).toBe(1);
   });
 
-  test("Editor cannot see authorize button or call API", async ({ page }) => {
+  test("Editor cannot see authorize button (server action covered in Vitest)", async ({ page }) => {
     const fixture = await seedManualResendPost("e2e-editor");
     await login(page, fixture.editorEmail, fixture.editorPassword);
     await page.context().addCookies([
@@ -57,16 +61,7 @@ test.describe("manual resend UI (P2.3)", () => {
     ]);
     await page.goto(`/app/posts/${fixture.postId}`);
     await expect(page.getByRole("button", { name: /разрешить повтор/i })).toHaveCount(0);
-
-    const publishing = createPublishService(prisma);
-    await expect(
-      publishing.authorizeManualResend(fixture.editorUserId, fixture.workspaceId, {
-        targetId: fixture.targetId,
-        publishAttemptId: fixture.attemptId,
-        checkedPlatformAbsence: true,
-        acknowledgeDuplicateRisk: true,
-      }),
-    ).rejects.toBeInstanceOf(AccessError);
+    await expect(page.locator('input[name="publishAttemptId"]')).toHaveCount(0);
   });
 
   test("enqueue after version change shows mismatch and does not publish", async ({ page }) => {

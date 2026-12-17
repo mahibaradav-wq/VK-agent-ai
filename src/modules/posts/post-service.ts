@@ -8,6 +8,8 @@ import { invalidateApprovals } from "@/modules/collaboration/approval";
 import { parsePlatforms } from "@/modules/posts/platforms";
 import { serializeVariants, type PlatformVariants } from "@/modules/posts/variants";
 import { lockMediaAssetsForMutation } from "@/modules/media/media-cleanup";
+import { postHasPendingManualResend } from "@/modules/publishing/manual-resend";
+import { lockPostById } from "@/modules/publishing/publish-job-lock";
 
 const postInclude = {
   versions: { orderBy: { number: "desc" as const } },
@@ -382,7 +384,12 @@ export function createPostService(db: PrismaClient) {
       }
 
       const nextNumber = (post.versions[0]?.number ?? 0) + 1;
+      const serializePostForManualResend =
+        post.status === "requires_manual_check" || postHasPendingManualResend(post.targets);
       const updated = await db.$transaction(async (tx) => {
+        if (serializePostForManualResend) {
+          await lockPostById(tx, postId);
+        }
         await lockMediaAssetsForMutation(tx, workspaceId, requestedMediaIds);
         if (active) {
           await tx.postVersion.update({

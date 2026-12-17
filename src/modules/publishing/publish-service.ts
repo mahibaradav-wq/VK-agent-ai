@@ -23,10 +23,13 @@ import {
 } from "@/modules/publishing/manual-resend";
 import { getPublishCoordination } from "@/modules/publishing/publish-coordination";
 import {
+  currentTransactionBackendPid,
   isPrismaSerializationFailure,
   isPublishJobBlockingManualAuthorize,
   isPublishJobClaimable,
+  lockPostById,
   lockPublishJobById,
+  type LockedPublishJobRow,
 } from "@/modules/publishing/publish-job-lock";
 import { createDefaultAdapters, type AdapterRegistry, type PublishOutcome } from "@/server/social";
 import { isVkManualPhoto } from "@/modules/social/vk-manual";
@@ -170,6 +173,19 @@ export function createPublishService(
   const adapters = options?.adapters ?? createDefaultAdapters(db);
   const backoff = options?.backoff ?? defaultBackoffMs;
   const now = options?.now ?? (() => new Date());
+
+  async function runPublishJobLockHooks(tx: Prisma.TransactionClient, locked: LockedPublishJobRow) {
+    const coordination = getPublishCoordination();
+    if (coordination) {
+      const pid = await currentTransactionBackendPid(tx);
+      if (pid) {
+        coordination.holderBackendPid = pid;
+      }
+    }
+    await coordination?.onPublishJobLocked?.(locked);
+    await coordination?.afterPublishJobLock?.(locked);
+    await coordination?.pauseAfterPublishJobLock?.();
+  }
 
   async function promoteAuthorizedManualResendTargets(tx: Prisma.TransactionClient, postId: string) {
     const targets = await tx.postTarget.findMany({ where: { postId } });
@@ -369,6 +385,9 @@ export function createPublishService(
     const key = manualBinding ? jobKey(post.id, manualBinding.postVersionId) : jobKey(post.id, version.id);
 
     const result = await db.$transaction(async (tx) => {
+      if (manualBinding || manualResendOnly) {
+        await lockPostById(tx, post.id);
+      }
       const existing = await tx.publishJob.findUnique({ where: { idempotencyKey: key } });
       if (manualResendOnly && manualBinding) {
         const freshPost = await tx.post.findUnique({
@@ -383,9 +402,7 @@ export function createPublishService(
       if (existing) {
         const locked = await lockPublishJobById(tx, existing.id);
         if (locked) {
-          const coordination = getPublishCoordination();
-          await coordination?.afterPublishJobLock?.(locked);
-          await coordination?.pauseAfterPublishJobLock?.();
+          await runPublishJobLockHooks(tx, locked);
         }
         if (locked && isPublishJobBlockingManualAuthorize(locked)) {
           throw new AccessError(409, "Задача публикации сейчас обрабатывается. Повторите enqueue позже.");
@@ -667,6 +684,12 @@ export function createPublishService(
       for (let serializeAttempt = 0; serializeAttempt < maxSerializeAttempts; serializeAttempt += 1) {
         try {
           const result = await db.$transaction(async (tx) => {
+            if (coordination?.serializationFailureRemaining && coordination.serializationFailureRemaining > 0) {
+              coordination.serializationFailureRemaining -= 1;
+              const serialization = Object.assign(new Error("P2034 test"), { code: "P2034" });
+              throw serialization;
+            }
+            await lockPostById(tx, target.postId);
             const locked = await lockPublishJobById(tx, attempt.jobId);
             if (!locked) {
               throw new AccessError(404, "Задача публикации не найдена.");
@@ -684,8 +707,7 @@ export function createPublishService(
             }
             assertManualResendVersionCurrent(freshPost.versions, attempt.job.postVersionId);
 
-            await coordination?.afterPublishJobLock?.(locked);
-            await coordination?.pauseAfterPublishJobLock?.();
+            await runPublishJobLockHooks(tx, locked);
 
             const freshPostAfterHold = await tx.post.findUnique({
               where: { id: target.postId },
@@ -839,7 +861,6 @@ export function createPublishService(
     },
 
     async claim(jobId: string, workerId: string, at = now()) {
-      const coordination = getPublishCoordination();
       const maxAttempts = 4;
       for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
         try {
@@ -848,8 +869,7 @@ export function createPublishService(
             if (!locked || !isPublishJobClaimable(locked, at)) {
               return null;
             }
-            await coordination?.afterPublishJobLock?.(locked);
-            await coordination?.pauseAfterPublishJobLock?.();
+            await runPublishJobLockHooks(tx, locked);
             await tx.publishJob.update({
               where: { id: jobId },
               data: {

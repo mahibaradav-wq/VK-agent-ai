@@ -5,7 +5,12 @@ import { createCollaborationService } from "@/modules/collaboration/collaboratio
 import { createPostService } from "@/modules/posts/post-service";
 import { createProjectService } from "@/modules/projects/project-service";
 import { manualResendMarker, manualResendPendingMarker } from "@/modules/publishing/manual-resend";
-import { createPublishConcurrencyGate, setPublishCoordination } from "@/modules/publishing/publish-coordination";
+import {
+  createPublishConcurrencyGate,
+  getPublishCoordination,
+  setPublishCoordination,
+} from "@/modules/publishing/publish-coordination";
+import { countSessionsBlockedBy } from "@/modules/publishing/publish-job-lock";
 import {
   AUTHORIZE_MANUAL_RESEND_ACTION,
   createPublishService,
@@ -96,11 +101,50 @@ function authorizeBody(targetId: string, attemptId: string) {
 
 function holdAfterJobLock(gate: ReturnType<typeof createPublishConcurrencyGate>) {
   return {
-    afterPublishJobLock: async () => {
+    onPublishJobLocked: async () => {
       gate.signalArrived();
       await gate.hold;
     },
   };
+}
+
+async function pollUntilBlockedBy(holderPid: number, label: string) {
+  for (let i = 0; i < 500; i += 1) {
+    const blocked = await countSessionsBlockedBy(prisma, holderPid);
+    if (blocked > 0) {
+      return blocked;
+    }
+    await new Promise<void>((resolve) => {
+      setImmediate(resolve);
+    });
+  }
+  throw new Error(`PostgreSQL lock wait not observed: ${label}`);
+}
+
+async function assertNoIdleTransactions() {
+  for (let attempt = 0; attempt < 30; attempt += 1) {
+    const rows = await prisma.$queryRaw<{ count: bigint }[]>`
+      SELECT COUNT(*)::bigint AS count
+      FROM pg_stat_activity
+      WHERE datname = current_database()
+        AND state = 'idle in transaction'
+        AND pid <> pg_backend_pid()
+    `;
+    if (Number(rows[0]?.count ?? 0) === 0) {
+      return;
+    }
+    await new Promise<void>((resolve) => {
+      setImmediate(resolve);
+    });
+  }
+  const stuck = await prisma.$queryRaw<{ count: bigint }[]>`
+    SELECT COUNT(*)::bigint AS count
+    FROM pg_stat_activity
+    WHERE datname = current_database()
+      AND state = 'idle in transaction'
+      AND pid <> pg_backend_pid()
+  `;
+  expect(Number(stuck[0]?.count ?? 0)).toBe(0);
 }
 
 describe("manual resend atomic coordination (P2.2 / P2.3 gates)", () => {
@@ -112,19 +156,30 @@ describe("manual resend atomic coordination (P2.2 / P2.3 gates)", () => {
     await prisma.$disconnect();
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     setPublishCoordination(undefined);
+    await assertNoIdleTransactions();
   });
 
-  it("1: authorize holds job lock first, then claim proceeds after release", async () => {
+  it("1: authorize holds job lock — claim waits on PostgreSQL row lock", async () => {
     const owner = await registerOwner("auth-then-claim");
     const { job, target, attempt, publishing } = await unknownVk(owner);
     const gate = createPublishConcurrencyGate();
-    setPublishCoordination(holdAfterJobLock(gate));
+    const waiterAtLock = createPublishConcurrencyGate();
+    setPublishCoordination({
+      ...holdAfterJobLock(gate),
+      beforePublishJobLockAcquire: async () => {
+        waiterAtLock.signalArrived();
+      },
+    });
 
     const authPromise = publishing.authorizeManualResend(owner.userId, owner.workspaceId, authorizeBody(target.id, attempt.id));
     await gate.waitArrived();
+    const holderPid = getPublishCoordination()?.holderBackendPid;
+    expect(holderPid).toBeGreaterThan(0);
     const claimPromise = publishing.claim(job.id, "worker-b");
+    await waiterAtLock.waitArrived();
+    await pollUntilBlockedBy(holderPid!, "claim blocked on authorize job lock");
     gate.release();
     await authPromise;
     const claimed = await claimPromise;
@@ -133,16 +188,26 @@ describe("manual resend atomic coordination (P2.2 / P2.3 gates)", () => {
     expect(row.lastError).toBe(manualResendPendingMarker(attempt.id));
   });
 
-  it("2: claim holds lock first, authorize gets 409", async () => {
+  it("2: claim holds job lock — authorize waits then gets 409", async () => {
     const owner = await registerOwner("claim-then-auth");
     const { job, target, attempt, publishing } = await unknownVk(owner);
     await prisma.publishJob.update({ where: { id: job.id }, data: { status: "pending", nextAttemptAt: null } });
     const gate = createPublishConcurrencyGate();
-    setPublishCoordination(holdAfterJobLock(gate));
+    const waiterAtLock = createPublishConcurrencyGate();
+    setPublishCoordination({
+      ...holdAfterJobLock(gate),
+      beforePublishJobLockAcquire: async () => {
+        waiterAtLock.signalArrived();
+      },
+    });
 
     const claimPromise = publishing.claim(job.id, "worker-a");
     await gate.waitArrived();
+    const holderPid = getPublishCoordination()?.holderBackendPid;
+    expect(holderPid).toBeGreaterThan(0);
     const authPromise = publishing.authorizeManualResend(owner.userId, owner.workspaceId, authorizeBody(target.id, attempt.id));
+    await waiterAtLock.waitArrived();
+    await pollUntilBlockedBy(holderPid!, "authorize blocked on claim job lock");
     gate.release();
     expect((await claimPromise)?.status).toBe("claimed");
     await expect(authPromise).rejects.toMatchObject({ status: 409 });
@@ -212,27 +277,53 @@ describe("manual resend atomic coordination (P2.2 / P2.3 gates)", () => {
     expect(results.filter((row) => row !== null)).toHaveLength(1);
   });
 
-  it("7: two parallel authorize — single audit", async () => {
+  it("7: two parallel authorize — PostgreSQL serializes Post lock, single audit", async () => {
     const owner = await registerOwner("two-auth");
     const { target, attempt, publishing } = await unknownVk(owner);
     const body = authorizeBody(target.id, attempt.id);
-    const settled = await Promise.allSettled([
-      publishing.authorizeManualResend(owner.userId, owner.workspaceId, body),
-      publishing.authorizeManualResend(owner.userId, owner.workspaceId, body),
-    ]);
+    const holderGate = createPublishConcurrencyGate();
+    const waiterAtLock = createPublishConcurrencyGate();
+    setPublishCoordination({
+      onPublishJobLocked: async () => {
+        holderGate.signalArrived();
+        await holderGate.hold;
+      },
+      beforePublishJobLockAcquire: async () => {
+        waiterAtLock.signalArrived();
+      },
+    });
+    const first = publishing.authorizeManualResend(owner.userId, owner.workspaceId, body);
+    await holderGate.waitArrived();
+    const holderPid = getPublishCoordination()?.holderBackendPid;
+    expect(holderPid).toBeGreaterThan(0);
+    const second = publishing.authorizeManualResend(owner.userId, owner.workspaceId, body);
+    await waiterAtLock.waitArrived();
+    await pollUntilBlockedBy(holderPid!, "second authorize waits on first");
+    holderGate.release();
+    const settled = await Promise.allSettled([first, second]);
     expect(settled.filter((r) => r.status === "fulfilled")).toHaveLength(1);
     expect(await prisma.auditLog.count({ where: { action: AUTHORIZE_MANUAL_RESEND_ACTION, entityId: attempt.id } })).toBe(1);
   });
 
-  it("8: authorize overlaps processJob on pending job — no extra adapter call", async () => {
+  it("8: authorize holds lock — processJob waits in PostgreSQL, no extra adapter call", async () => {
     const owner = await registerOwner("auth-process");
     const { job, target, attempt, vk, publishing } = await unknownVk(owner);
     await prisma.publishJob.update({ where: { id: job.id }, data: { status: "pending", nextAttemptAt: null } });
     const gate = createPublishConcurrencyGate();
-    setPublishCoordination(holdAfterJobLock(gate));
+    const waiterAtLock = createPublishConcurrencyGate();
+    setPublishCoordination({
+      ...holdAfterJobLock(gate),
+      beforePublishJobLockAcquire: async () => {
+        waiterAtLock.signalArrived();
+      },
+    });
     const authPromise = publishing.authorizeManualResend(owner.userId, owner.workspaceId, authorizeBody(target.id, attempt.id));
     await gate.waitArrived();
+    const holderPid = getPublishCoordination()?.holderBackendPid;
+    expect(holderPid).toBeGreaterThan(0);
     const processPromise = publishing.processJob(job.id, "inline");
+    await waiterAtLock.waitArrived();
+    await pollUntilBlockedBy(holderPid!, "processJob claim waits on authorize");
     gate.release();
     await Promise.allSettled([authPromise, processPromise]);
     expect(vk.calls).toBe(1);
@@ -259,6 +350,42 @@ describe("manual resend atomic coordination (P2.2 / P2.3 gates)", () => {
     await prisma.publishJob.update({ where: { id: job.id }, data: { status: "pending", nextAttemptAt: null } });
     await publishing.processJob(job.id, "rogue");
     expect(vk.calls).toBe(1);
+  });
+
+  it("12: first enqueue holds lock — parallel enqueue waits on PostgreSQL", async () => {
+    const owner = await registerOwner("two-enq");
+    const { target, attempt, publishing } = await unknownVk(owner);
+    await publishing.authorizeManualResend(owner.userId, owner.workspaceId, authorizeBody(target.id, attempt.id));
+    const gate = createPublishConcurrencyGate();
+    const waiterAtLock = createPublishConcurrencyGate();
+    setPublishCoordination({
+      ...holdAfterJobLock(gate),
+      beforePublishJobLockAcquire: async () => {
+        waiterAtLock.signalArrived();
+      },
+    });
+    const firstEnqueue = publishing.enqueue(owner.userId, owner.workspaceId, target.postId);
+    await gate.waitArrived();
+    const holderPid = getPublishCoordination()?.holderBackendPid;
+    expect(holderPid).toBeGreaterThan(0);
+    const secondEnqueue = publishing.enqueue(owner.userId, owner.workspaceId, target.postId);
+    await waiterAtLock.waitArrived();
+    await pollUntilBlockedBy(holderPid!, "second enqueue waits on first");
+    gate.release();
+    await Promise.all([firstEnqueue, secondEnqueue]);
+    expect((await prisma.postTarget.findUniqueOrThrow({ where: { id: target.id } })).lastError).toMatch(
+      /^manual_resend:/,
+    );
+  });
+
+  it("13: P2034 serialization failures exhaust retries without audit", async () => {
+    const owner = await registerOwner("p2034");
+    const { target, attempt, publishing } = await unknownVk(owner);
+    setPublishCoordination({ serializationFailureRemaining: 4 });
+    await expect(
+      publishing.authorizeManualResend(owner.userId, owner.workspaceId, authorizeBody(target.id, attempt.id)),
+    ).rejects.toMatchObject({ code: "P2034" });
+    expect(await prisma.auditLog.count({ where: { action: AUTHORIZE_MANUAL_RESEND_ACTION, entityId: attempt.id } })).toBe(0);
   });
 
   it("14: authorize + enqueue sends only authorized target", async () => {

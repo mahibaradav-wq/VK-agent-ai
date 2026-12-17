@@ -1,4 +1,4 @@
-# Ручное разрешение повторной отправки (P2 / P2.1 / P2.2 / P2.3)
+# Ручное разрешение повторной отправки (P2 / P2.1 / P2.2 / P2.3 / P2.3.1)
 
 После неопределённого результата публикации (`requires_manual_check`) автоматический повтор **заблокирован** (P1). Пользователь может **явно разрешить** повтор **одной цели**, проверив площадку вручную.
 
@@ -10,9 +10,21 @@
 
 До шага 2 адаптеры VK/Telegram **не** вызываются, даже если job ошибочно оказался в `pending`.
 
-## Блокировка `PublishJob` (P2.2)
+## Блокировки PostgreSQL (P2.2 / P2.3.1)
 
-В **`authorizeManualResend`**, **`enqueue`** (ветка manual resend) и **`claim`** используется одна и та же строковая блокировка PostgreSQL:
+### `Post` (целостность версии)
+
+В **`authorizeManualResend`** и **`enqueue`** (manual resend) сначала:
+
+```sql
+SELECT id FROM "Post" WHERE id = $1 FOR UPDATE
+```
+
+В **`saveDraft`**, если пост в `requires_manual_check` или есть маркеры `manual_resend_*` на целях, та же блокировка **до** создания новой `PostVersion`. Так `saveDraft` и authorize/enqueue не могут менять версию и маркеры в одном окне без сериализации.
+
+### `PublishJob`
+
+В **`authorizeManualResend`**, **`enqueue`** (ветка manual resend) и **`claim`** используется одна и та же строковая блокировка:
 
 ```sql
 SELECT id, status, "postId", "nextAttemptAt", "attemptCount"
@@ -31,7 +43,9 @@ FOR UPDATE
 
 Конкурирующие транзакции сериализуются через `FOR UPDATE`. При `P2034` (serialization failure) authorize и claim повторяются до 4 раз; конфликт **не** маскируется успехом.
 
-Тестовые барьеры: `setPublishCoordination({ afterPublishJobLock })` + `createPublishConcurrencyGate()` — только в тестах; порядок операций подтверждается сигналом «lock взят», без `setTimeout`.
+Порядок в транзакции authorize: **Post** → **PublishJob** → проверки версии → (опциональный тестовый барьер) → аудит + маркер цели.
+
+Тесты (P2.3.1): барьеры `beforePublishJobLockAcquire` / `onPublishJobLocked` + `pg_blocking_pids` через `countSessionsBlockedBy` доказывают, что вторая сессия **ждёт** row lock, а не только завершается без ошибки. После каждого теста — нет `idle in transaction` сессий.
 
 ## Целостность версии (P2.3)
 
@@ -70,8 +84,8 @@ FOR UPDATE
 ## Пользовательский сценарий
 
 1. «Проверить площадку и разрешить повтор» → чекбоксы → **Подтвердить разрешение**.
-2. Баннер: повтор разрешён, **поставьте в очередь** отдельно.
-3. **Поставить в очередь** — только тогда worker может отправить разрешённую цель.
+2. Баннер: повтор разрешён, **поставьте в очередь** отдельно (`router.refresh()` после Server Action, без перезагрузки страницы).
+3. **Поставить в очередь** — только тогда worker может отправить разрешённую цель; состояние job/целей обновляется так же без reload.
 
 Отмена диалога не меняет БД.
 
@@ -89,9 +103,10 @@ FOR UPDATE
 | --- | --- |
 | `publish-manual-resend.test.ts` | сценарии P2 |
 | `publish-manual-resend-isolation.test.ts` | изоляция целей P2.1 |
-| `publish-manual-resend-concurrency.test.ts` | interleaving authorize / enqueue / claim (детерминированные gate) |
-| `publish-manual-resend-version.test.ts` | смена версии до/после authorize, enqueue, гонка под lock |
-| `e2e/manual-resend.spec.ts` | UI: Owner/Editor, версия, enqueue одной цели |
+| `publish-manual-resend-concurrency.test.ts` | interleaving + доказательство ожидания row lock (`pg_blocking_pids`), P2034 |
+| `publish-manual-resend-version.test.ts` | смена версии до/после authorize, enqueue, сериализация с `saveDraft` |
+| `publish-manual-resend-actions.test.ts` | Server Action `authorizeManualResendPost` (Owner/Editor/чужой workspace) |
+| `e2e/manual-resend.spec.ts` | UI без reload: authorize → pending → enqueue; Editor; version mismatch |
 
 ## Связь с P1
 

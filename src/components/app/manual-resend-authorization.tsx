@@ -1,6 +1,7 @@
 "use client";
 
-import { useActionState, useState } from "react";
+import { useActionState, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 
 import { Button } from "@/components/ui/button";
 import { StatusBanner } from "@/components/ui/status-banner";
@@ -32,10 +33,21 @@ export function ManualResendAuthorization({
   publishAttemptId: string | null;
   canAuthorize: boolean;
 }) {
+  const router = useRouter();
   const [state, action, pending] = useActionState(authorizeManualResendPost, idle);
   const [open, setOpen] = useState(false);
   const [checkedAbsence, setCheckedAbsence] = useState(false);
   const [ackDuplicate, setAckDuplicate] = useState(false);
+
+  useEffect(() => {
+    if (state.status !== "success") {
+      return;
+    }
+    setOpen(false);
+    setCheckedAbsence(false);
+    setAckDuplicate(false);
+    router.refresh();
+  }, [state.status, router]);
 
   if (!publishAttemptId) {
     return (

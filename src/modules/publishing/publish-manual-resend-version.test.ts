@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { AccessError } from "@/modules/access/permissions";
 import { createAuthService } from "@/modules/auth/auth-service";
@@ -6,6 +6,12 @@ import { createCollaborationService } from "@/modules/collaboration/collaboratio
 import { createPostService } from "@/modules/posts/post-service";
 import { createProjectService } from "@/modules/projects/project-service";
 import { MANUAL_RESEND_VERSION_MISMATCH } from "@/modules/publishing/manual-resend";
+import {
+  createPublishConcurrencyGate,
+  getPublishCoordination,
+  setPublishCoordination,
+} from "@/modules/publishing/publish-coordination";
+import { countSessionsBlockedBy } from "@/modules/publishing/publish-job-lock";
 import { createPublishService } from "@/modules/publishing/publish-service";
 import { prisma } from "@/server/db/prisma";
 import { createInlineQueue } from "@/server/queue";
@@ -101,6 +107,10 @@ describe("manual resend version integrity (P2.3)", () => {
     await prisma.$disconnect();
   });
 
+  afterEach(() => {
+    setPublishCoordination(undefined);
+  });
+
   it("blocks authorize when version changed before authorize", async () => {
     const owner = await registerOwner("before-auth");
     const ctx = await unknownScenario(owner);
@@ -175,15 +185,12 @@ describe("manual resend version integrity (P2.3)", () => {
     expect(row.status).toBe("published");
   });
 
-  it("rolls back authorize when version changes while lock is held", async () => {
+  it("Post row lock prevents version change until authorize commits", async () => {
     const owner = await registerOwner("tx-race");
     const ctx = await unknownScenario(owner);
-    const { createPublishConcurrencyGate, setPublishCoordination } = await import(
-      "@/modules/publishing/publish-coordination"
-    );
     const gate = createPublishConcurrencyGate();
     setPublishCoordination({
-      afterPublishJobLock: async () => {
+      onPublishJobLocked: async () => {
         gate.signalArrived();
         await gate.hold;
       },
@@ -194,16 +201,65 @@ describe("manual resend version integrity (P2.3)", () => {
       authorizeBody(ctx.target.id, ctx.attempt.id),
     );
     await gate.waitArrived();
-    await posts.saveDraft(owner.userId, owner.workspaceId, ctx.post.id, {
+    const draftPromise = posts.saveDraft(owner.userId, owner.workspaceId, ctx.post.id, {
       title: "Гонка",
       body: "Версия во время удержания lock",
       platforms: ["vk"],
       mediaIds: [],
     });
     gate.release();
-    await expect(authPromise).rejects.toMatchObject({ status: 409, message: MANUAL_RESEND_VERSION_MISMATCH });
+    await authPromise;
+    await draftPromise;
     const row = await prisma.postTarget.findUniqueOrThrow({ where: { id: ctx.target.id } });
-    expect(row.lastError ?? "").not.toMatch(/manual_resend/);
-    setPublishCoordination(undefined);
+    expect(row.lastError).toMatch(/^manual_resend_pending:/);
+    const version = await prisma.postVersion.findFirstOrThrow({
+      where: { postId: ctx.post.id, supersededAt: null },
+    });
+    expect(version.body).toContain("Версия во время удержания lock");
+    await expect(ctx.publishing.enqueue(owner.userId, owner.workspaceId, ctx.post.id)).rejects.toMatchObject({
+      message: MANUAL_RESEND_VERSION_MISMATCH,
+    });
+  });
+
+  it("saveDraft blocks on Post row lock while authorize transaction holds it", async () => {
+    const owner = await registerOwner("draft-blocks");
+    const ctx = await unknownScenario(owner);
+    const holderGate = createPublishConcurrencyGate();
+    setPublishCoordination({
+      onPublishJobLocked: async () => {
+        holderGate.signalArrived();
+        await holderGate.hold;
+      },
+    });
+    const authPromise = ctx.publishing.authorizeManualResend(
+      owner.userId,
+      owner.workspaceId,
+      authorizeBody(ctx.target.id, ctx.attempt.id),
+    );
+    await holderGate.waitArrived();
+    const holderPid = getPublishCoordination()?.holderBackendPid;
+    expect(holderPid).toBeGreaterThan(0);
+    const draftPromise = posts.saveDraft(owner.userId, owner.workspaceId, ctx.post.id, {
+      title: "Параллельно",
+      body: "Редактирование во время authorize",
+      platforms: ["vk"],
+      mediaIds: [],
+    });
+    let blocked = 0;
+    for (let i = 0; i < 500; i += 1) {
+      blocked = await countSessionsBlockedBy(prisma, holderPid!);
+      if (blocked > 0) {
+        break;
+      }
+      await new Promise<void>((resolve) => {
+        setImmediate(resolve);
+      });
+    }
+    expect(blocked).toBeGreaterThan(0);
+    holderGate.release();
+    await authPromise;
+    await draftPromise;
+    const row = await prisma.postTarget.findUniqueOrThrow({ where: { id: ctx.target.id } });
+    expect(row.lastError).toMatch(/^manual_resend_pending:/);
   });
 });
