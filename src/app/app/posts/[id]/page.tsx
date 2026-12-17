@@ -13,6 +13,7 @@ import { AccessError, hasPermission } from "@/modules/access/permissions";
 import { createCollaborationService } from "@/modules/collaboration/collaboration-service";
 import { createMediaService } from "@/modules/media/media-service";
 import { createPostService } from "@/modules/posts/post-service";
+import { isManualResendPendingTarget, isManualResendQueuedTarget } from "@/modules/publishing/manual-resend";
 import { createPublishService } from "@/modules/publishing/publish-service";
 import { copyForPlatform } from "@/modules/posts/variants";
 import { prisma } from "@/server/db/prisma";
@@ -49,10 +50,12 @@ export default async function PostEditorPage({ params }: { params: Promise<{ id:
     const audit = await collab.listAudit(session.user.id, activeMembership.workspaceId, post.id);
     const canEdit =
       hasPermission(activeMembership.role, "post.update") && !lockedStatuses.includes(post.status);
-    const hasQueuedAuthorizedTarget = post.targets.some((target) => target.status === "queued");
+    const hasManualResendReadyToEnqueue = post.targets.some(
+      (target) => isManualResendPendingTarget(target) || isManualResendQueuedTarget(target),
+    );
     const canEnqueue =
       hasPermission(activeMembership.role, "post.update") &&
-      (["approved", "scheduled", "failed"].includes(post.status) || hasQueuedAuthorizedTarget);
+      (["approved", "scheduled", "failed"].includes(post.status) || hasManualResendReadyToEnqueue);
     const canPublishNow =
       hasPermission(activeMembership.role, "post.approve") &&
       hasPermission(activeMembership.role, "post.update") &&

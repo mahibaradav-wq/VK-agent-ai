@@ -2,6 +2,7 @@ import { Card } from "@/components/ui/card";
 import { EnqueueForm } from "@/components/app/enqueue-form";
 import { ManualResendAuthorization } from "@/components/app/manual-resend-authorization";
 import { VkManualFallback } from "@/components/app/vk-manual-fallback";
+import { StatusBanner } from "@/components/ui/status-banner";
 import { isVkManualPhoto } from "@/modules/social/vk-manual";
 
 export function PublishPanel({
@@ -73,7 +74,9 @@ export function PublishPanel({
             target.status === "requires_manual_check" &&
             !isVkManualPhoto(null, target.lastError) &&
             target.unknownAttemptErrorCode !== "telegram_partial" &&
-            !`${target.lastError ?? ""}`.includes("telegram_partial"),
+            !`${target.lastError ?? ""}`.includes("telegram_partial") &&
+            !`${target.lastError ?? ""}`.startsWith("manual_resend_pending:") &&
+            !`${target.lastError ?? ""}`.startsWith("manual_resend:"),
         )
         .map((target) => (
           <ManualResendAuthorization
@@ -87,6 +90,14 @@ export function PublishPanel({
             publishAttemptId={target.unknownAttemptId}
             canAuthorize={Boolean(canAuthorizeManualResend)}
           />
+        ))}
+      {targets
+        .filter((target) => `${target.lastError ?? ""}`.startsWith("manual_resend_pending:"))
+        .map((target) => (
+          <StatusBanner key={`pending-${target.id}`} tone="success">
+            {target.platform}: повтор разрешён. Поставьте публикацию в очередь — до этого автоматическая отправка не
+            начнётся.
+          </StatusBanner>
         ))}
       <p className="text-sm text-ink/70">
         Цели: {targets.map((target) => `${target.platform}:${target.status}`).join(", ") || "не выбраны"}

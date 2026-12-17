@@ -1,74 +1,86 @@
-# Ручное разрешение повторной отправки (P2 / P2.1)
+# Ручное разрешение повторной отправки (P2 / P2.1 / P2.2)
 
 После неопределённого результата публикации (`requires_manual_check`) автоматический повтор **заблокирован** (P1). Пользователь может **явно разрешить** повтор **одной цели**, проверив площадку вручную.
 
+## Двухфазный протокол (P2.2)
+
+1. **`authorizeManualResend`** — аудит + маркер ожидания `lastError = manual_resend_pending:<publishAttemptId>`, цель остаётся в `requires_manual_check`. Очередь и worker **не** запускаются.
+2. **`enqueue`** — под блокировкой той же строки `PublishJob` промотирует цель в `queued` с `manual_resend:<publishAttemptId>` (только при наличии аудита) и переводит job в `pending`.
+3. **`claim` / `processJob`** — worker захватывает job только в `pending`; отправляет только цели с `queued` + `manual_resend:` и подтверждённым аудитом.
+
+До шага 2 адаптеры VK/Telegram **не** вызываются, даже если job ошибочно оказался в `pending`.
+
+## Блокировка `PublishJob` (P2.2)
+
+В **`authorizeManualResend`**, **`enqueue`** (ветка manual resend) и **`claim`** используется одна и та же строковая блокировка PostgreSQL:
+
+```sql
+SELECT id, status, "postId", "nextAttemptAt", "attemptCount"
+FROM "PublishJob"
+WHERE id = $1
+FOR UPDATE
+```
+
+Семантика:
+
+| Состояние job | `authorizeManualResend` | `claim` |
+| --- | --- | --- |
+| `pending`, `nextAttemptAt` в прошлом | разрешено, если нет `claimed`/`processing` | разрешено |
+| `claimed` / `processing` | `409`, без изменения цели и аудита | отказ |
+| `requires_manual_check`, `failed`, `completed` | разрешено (authorize) | отказ до `enqueue` |
+
+Конкурирующие транзакции сериализуются через `FOR UPDATE`. При `P2034` (serialization failure) authorize и claim повторяются до 4 раз; конфликт **не** маскируется успехом.
+
+Тестовые барьеры: `setPublishCoordination({ pauseAfterPublishJobLock })` — только в тестах, между lock и мутацией.
+
 ## Target-specific разрешение (P2.1)
 
-- Разрешение помечает **только выбранную** цель маркером `lastError = manual_resend:<publishAttemptId>` и переводит её в `queued`.
+- Разрешение помечает **только выбранную** цель (сначала `manual_resend_pending:`, после enqueue — `manual_resend:`).
 - При наличии таких целей `enqueue` и `processJob` обрабатывают **только** их (по записи аудита `AUTHORIZE_MANUAL_RESEND` для `publishAttemptId`).
-- Другие цели в статусе `failed` / `temporary_failure` **не** подмешиваются в тот же прогон, даже если последняя попытка была временной ошибкой.
-- Успешные (`published`) и отменённые (`cancelled`) цели не отправляются повторно.
-- `attemptCount` и `maxAttempts` задачи **не сбрасываются** при повторной постановке в очередь только для manual resend; backoff других целей не обходится автоматически.
+- Другие цели в статусе `failed` / `temporary_failure` **не** подмешиваются в тот же прогон.
+- `attemptCount` и `maxAttempts` задачи **не сбрасываются** при повторной постановке в очередь только для manual resend.
 
 ## Когда доступно
 
 - Статус цели: `requires_manual_check`.
 - Последняя попытка по цели: `kind = unknown`, `publishAttemptId` совпадает с этой попыткой.
-- `PublishAttempt.targetId` и `platform` совпадают с целью; `job.postId` — эта публикация.
-- Роли: **Owner** или **Admin**; проект активен; workspace совпадает.
+- Роли: **Owner** или **Admin**.
 
 ## Когда запрещено
 
-| Ситуация | Причина |
+| Ситуация | Результат |
 | --- | --- |
-| `telegram_partial` | Часть цепочки Telegram уже доставлена. |
-| `vk_manual_photo` / ручная выкладка ВК | `confirmManualVk`, без `wall.post`. |
-| Цель `published` / `cancelled` | Повтор не нужен. |
-| Устаревший `publishAttemptId` | Есть более новая `unknown`-попытка. |
-| Повторное подтверждение той же попытки | Аудит уже существует → `409`. |
-| `PublishJob` в `claimed` / `processing` | Проверка **внутри транзакции** → `409`. |
-| Несовпадение platform / workspace | `400` / `403` без изменения данных. |
+| `telegram_partial`, `vk_manual_photo` | `400` |
+| Повторное подтверждение той же попытки | `409` (аудит уже есть) |
+| Job в `claimed` / `processing` при authorize | `409` внутри транзакции под lock |
+| Устаревший `publishAttemptId` | `409` |
 
 ## Пользовательский сценарий
 
-1. Откройте публикацию в редакторе.
-2. **«Проверить площадку и разрешить повтор»** для нужной площадки.
-3. Проверьте площадку, подтвердите чекбоксы.
-4. Сервер атомарно: аудит + маркер цели (без постановки задачи в `pending` и **без** вызова очереди).
-5. Нажмите **поставить в очередь** — только тогда задача уходит worker; отправляются только разрешённые цели.
+1. «Проверить площадку и разрешить повтор» → чекбоксы → **Подтвердить разрешение**.
+2. Баннер: повтор разрешён, **поставьте в очередь** отдельно.
+3. **Поставить в очередь** — только тогда worker может отправить разрешённую цель.
 
-Закрытие диалога без отправки формы **не** считается подтверждением.
+Отмена диалога не меняет БД.
 
-## Атомарность и гонки (P2.1)
+## Атомарность аудита
 
-`authorizeManualResend` выполняется в одной транзакции:
-
-1. Проверка `claimed` / `processing` по `postId`.
-2. Идемпотентность аудита по `publishAttemptId`.
-3. CAS: `requires_manual_check` → `queued` + маркер.
-4. `AuditLog` в той же транзакции.
-
-При ошибке на любом шаге транзакция откатывается (включая отказ записи аудита). Частичное «разрешено без аудита» не допускается.
-
-Worker не должен отправить разрешённую цель до отдельного `enqueue`: authorize не переводит job в `pending` и не вызывает диспетчер.
-
-`processJob` перед выбором целей перечитывает актуальные `PostTarget` из БД и учитывает только маркеры с подтверждённым аудитом.
-
-## Временные ошибки, backoff и maxAttempts
-
-- `temporary_failure` по-прежнему обрабатывается автоматическим backoff и лимитом `maxAttempts` **без** сценария manual resend.
-- Manual resend **не** сбрасывает `attemptCount` при повторном `enqueue`.
-- Если на посте есть цели в ожидании manual resend, автоматическая перепостановка `temporary_failure` целей в конце `processJob` отключается, пока маркеры не исчезнут.
+Запись `AuditLog` и маркер цели — в **одной** транзакции с lock job. Сбой аудита (в т.ч. тестовый `failAuthorizeAuditLog`) откатывает маркер цели и не меняет job.
 
 ## Аудит
 
-`AUTHORIZE_MANUAL_RESEND`, `entityType = publish_attempt`, `entityId = publishAttemptId`.
+`AUTHORIZE_MANUAL_RESEND`, `entityId = publishAttemptId`, в `details`: `dispatchDeferred: true`.
 
-В `details`: workspace, post, target, platform, `dispatchDeferred: true`, явное подтверждение пользователя. Секреты не пишутся.
+## Тесты
+
+| Файл | Назначение |
+| --- | --- |
+| `publish-manual-resend.test.ts` | сценарии P2 |
+| `publish-manual-resend-isolation.test.ts` | изоляция целей P2.1 |
+| `publish-manual-resend-concurrency.test.ts` | interleaving authorize / enqueue / claim / processJob P2.2 |
+| `e2e/manual-resend.spec.ts` | UI: отмена, чекбоксы, нет авто-публикации |
 
 ## Связь с P1
 
-- `publishNow` → `409`, если есть `requires_manual_check`.
-- `enqueue` не включает цели в `requires_manual_check`, пока не выдано разрешение.
-
-См. тесты: `publish-manual-resend.test.ts`, `publish-manual-resend-isolation.test.ts`.
+- `publishNow` → `409`, если есть `requires_manual_check` без разрешения.
+- `enqueue` не включает «сырые» `requires_manual_check`; pending/queued manual resend — да.

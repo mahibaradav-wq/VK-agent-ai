@@ -380,7 +380,8 @@ describe("authorizeManualResend (P2)", () => {
     const vkRow = await prisma.postTarget.findFirstOrThrow({ where: { postId: post.id, platform: "vk" } });
     expect(vkRow.status).toBe("requires_manual_check");
     const tgRow = await prisma.postTarget.findFirstOrThrow({ where: { postId: post.id, platform: "telegram" } });
-    expect(tgRow.status).toBe("queued");
+    expect(tgRow.status).toBe("requires_manual_check");
+    expect(tgRow.lastError).toMatch(/^manual_resend_pending:/);
     await expectAccess(
       publishing.authorizeManualResend(owner.userId, owner.workspaceId, {
         targetId: tg.target.id,
@@ -563,7 +564,8 @@ describe("authorizeManualResend (P2)", () => {
     });
     expect(queueCalls).toBe(0);
     const row = await prisma.postTarget.findFirstOrThrow({ where: { id: target.id } });
-    expect(row.status).toBe("queued");
+    expect(row.status).toBe("requires_manual_check");
+    expect(row.lastError).toMatch(/^manual_resend_pending:/);
     const dupAudit = await prisma.auditLog.count({
       where: { action: AUTHORIZE_MANUAL_RESEND_ACTION, entityId: attempt!.id },
     });

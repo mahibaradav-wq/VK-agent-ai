@@ -10,12 +10,22 @@ import { copyForPlatform } from "@/modules/posts/variants";
 import { aggregatePostStatus } from "@/modules/publishing/aggregate";
 import { defaultBackoffMs, nextBackoffMs } from "@/modules/publishing/backoff";
 import {
+  isManualResendPendingTarget,
   isManualResendQueuedTarget,
   manualResendAttemptId,
   manualResendMarker,
+  manualResendPendingAttemptId,
+  manualResendPendingMarker,
   postHasPendingManualResend,
   selectTargetsForEnqueue,
 } from "@/modules/publishing/manual-resend";
+import { getPublishCoordination } from "@/modules/publishing/publish-coordination";
+import {
+  isPrismaSerializationFailure,
+  isPublishJobBlockingManualAuthorize,
+  isPublishJobClaimable,
+  lockPublishJobById,
+} from "@/modules/publishing/publish-job-lock";
 import { createDefaultAdapters, type AdapterRegistry, type PublishOutcome } from "@/server/social";
 import { isVkManualPhoto } from "@/modules/social/vk-manual";
 import { getPublishQueue, type QueueDriver } from "@/server/queue";
@@ -158,6 +168,33 @@ export function createPublishService(
   const adapters = options?.adapters ?? createDefaultAdapters(db);
   const backoff = options?.backoff ?? defaultBackoffMs;
   const now = options?.now ?? (() => new Date());
+
+  async function promoteAuthorizedManualResendTargets(tx: Prisma.TransactionClient, postId: string) {
+    const targets = await tx.postTarget.findMany({ where: { postId } });
+    for (const target of targets) {
+      const attemptId = manualResendPendingAttemptId(target.lastError);
+      if (!attemptId || !isManualResendPendingTarget(target)) {
+        continue;
+      }
+      const audit = await tx.auditLog.findFirst({
+        where: { action: AUTHORIZE_MANUAL_RESEND_ACTION, entityId: attemptId },
+      });
+      if (!audit) {
+        continue;
+      }
+      await tx.postTarget.updateMany({
+        where: {
+          id: target.id,
+          status: "requires_manual_check",
+          lastError: manualResendPendingMarker(attemptId),
+        },
+        data: {
+          status: "queued",
+          lastError: manualResendMarker(attemptId),
+        },
+      });
+    }
+  }
 
   async function loadBoundPost(workspaceId: string, postId: string) {
     const post = await db.post.findUnique({
@@ -324,6 +361,15 @@ export function createPublishService(
 
     const result = await db.$transaction(async (tx) => {
       const existing = await tx.publishJob.findUnique({ where: { idempotencyKey: key } });
+      if (existing) {
+        const locked = await lockPublishJobById(tx, existing.id);
+        if (locked && isPublishJobBlockingManualAuthorize(locked)) {
+          throw new AccessError(409, "Задача публикации сейчас обрабатывается. Повторите enqueue позже.");
+        }
+        if (manualResendOnly) {
+          await promoteAuthorizedManualResendTargets(tx, post.id);
+        }
+      }
       if (existing && isActiveJob(existing.status) && !manualResendOnly) {
         return { job: existing, created: false as const, dispatch: existing.status === "pending" };
       }
@@ -573,71 +619,82 @@ export function createPublishService(
         throw new AccessError(409, "Указана устаревшая попытка — есть более новая с неопределённым результатом.");
       }
 
-      const result = await db.$transaction(async (tx) => {
-        const inFlightJob = await tx.publishJob.findFirst({
-          where: {
-            postId: target.postId,
-            status: { in: ["claimed", "processing"] },
-          },
-        });
-        if (inFlightJob) {
-          throw new AccessError(409, "Задача публикации сейчас обрабатывается. Дождитесь завершения.");
+      const coordination = getPublishCoordination();
+      const maxSerializeAttempts = 4;
+      for (let serializeAttempt = 0; serializeAttempt < maxSerializeAttempts; serializeAttempt += 1) {
+        try {
+          const result = await db.$transaction(async (tx) => {
+            const locked = await lockPublishJobById(tx, attempt.jobId);
+            if (!locked) {
+              throw new AccessError(404, "Задача публикации не найдена.");
+            }
+            if (isPublishJobBlockingManualAuthorize(locked)) {
+              throw new AccessError(409, "Задача публикации сейчас обрабатывается. Дождитесь завершения.");
+            }
+
+            await coordination?.pauseAfterPublishJobLock?.();
+
+            const dupAudit = await tx.auditLog.findFirst({
+              where: { action: AUTHORIZE_MANUAL_RESEND_ACTION, entityId: attempt.id },
+            });
+            if (dupAudit) {
+              throw new AccessError(409, "Повтор для этой попытки уже разрешён.");
+            }
+
+            const moved = await tx.postTarget.updateMany({
+              where: { id: target.id, status: "requires_manual_check" },
+              data: {
+                status: "requires_manual_check",
+                lastError: manualResendPendingMarker(attempt.id),
+              },
+            });
+            if (moved.count !== 1) {
+              throw new AccessError(409, "Статус цели изменился. Обновите страницу.");
+            }
+
+            const jobId = locked.id;
+
+            if (coordination?.failAuthorizeAuditLog) {
+              throw new Error("Тестовый сбой записи аудита.");
+            }
+
+            const audit = await tx.auditLog.create({
+              data: {
+                action: AUTHORIZE_MANUAL_RESEND_ACTION,
+                entityType: "publish_attempt",
+                entityId: attempt.id,
+                actorId: userId,
+                details: JSON.stringify({
+                  workspaceId,
+                  postId: target.postId,
+                  targetId: target.id,
+                  platform: target.platform,
+                  priorTargetStatus: "requires_manual_check",
+                  publishAttemptId: attempt.id,
+                  explicitUserAcknowledgement: true,
+                  jobId,
+                  dispatchDeferred: true,
+                }),
+              },
+            });
+
+            const targets = await tx.postTarget.findMany({ where: { postId: target.postId } });
+            await tx.post.update({
+              where: { id: target.postId },
+              data: { status: aggregatePostStatus(targets) },
+            });
+
+            return { jobId, auditId: audit.id, postId: target.postId, platform: target.platform };
+          });
+          return result;
+        } catch (error) {
+          if (isPrismaSerializationFailure(error) && serializeAttempt < maxSerializeAttempts - 1) {
+            continue;
+          }
+          throw error;
         }
-
-        const dupAudit = await tx.auditLog.findFirst({
-          where: { action: AUTHORIZE_MANUAL_RESEND_ACTION, entityId: attempt.id },
-        });
-        if (dupAudit) {
-          throw new AccessError(409, "Повтор для этой попытки уже разрешён.");
-        }
-
-        const moved = await tx.postTarget.updateMany({
-          where: { id: target.id, status: "requires_manual_check" },
-          data: {
-            status: "queued",
-            lastError: manualResendMarker(attempt.id),
-          },
-        });
-        if (moved.count !== 1) {
-          throw new AccessError(409, "Статус цели изменился. Обновите страницу.");
-        }
-
-        const job = await tx.publishJob.findFirst({
-          where: { postId: target.postId },
-          orderBy: { createdAt: "desc" },
-        });
-        const jobId: string | null = job?.id ?? null;
-
-        const audit = await tx.auditLog.create({
-          data: {
-            action: AUTHORIZE_MANUAL_RESEND_ACTION,
-            entityType: "publish_attempt",
-            entityId: attempt.id,
-            actorId: userId,
-            details: JSON.stringify({
-              workspaceId,
-              postId: target.postId,
-              targetId: target.id,
-              platform: target.platform,
-              priorTargetStatus: "requires_manual_check",
-              publishAttemptId: attempt.id,
-              explicitUserAcknowledgement: true,
-              jobId,
-              dispatchDeferred: true,
-            }),
-          },
-        });
-
-        const targets = await tx.postTarget.findMany({ where: { postId: target.postId } });
-        await tx.post.update({
-          where: { id: target.postId },
-          data: { status: aggregatePostStatus(targets) },
-        });
-
-        return { jobId, auditId: audit.id, postId: target.postId, platform: target.platform };
-      });
-
-      return result;
+      }
+      throw new AccessError(409, "Не удалось завершить разрешение из-за конкурентного доступа.");
     },
 
     async publishNow(userId: string, workspaceId: string, postId: string) {
@@ -719,23 +776,36 @@ export function createPublishService(
     },
 
     async claim(jobId: string, workerId: string, at = now()) {
-      const claimed = await db.publishJob.updateMany({
-        where: {
-          id: jobId,
-          status: "pending",
-          OR: [{ nextAttemptAt: null }, { nextAttemptAt: { lte: at } }],
-        },
-        data: {
-          status: "claimed",
-          claimedAt: at,
-          claimedBy: workerId,
-          attemptCount: { increment: 1 },
-        },
-      });
-      if (claimed.count !== 1) {
-        return null;
+      const coordination = getPublishCoordination();
+      const maxAttempts = 4;
+      for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+        try {
+          const claimed = await db.$transaction(async (tx) => {
+            const locked = await lockPublishJobById(tx, jobId);
+            if (!locked || !isPublishJobClaimable(locked, at)) {
+              return null;
+            }
+            await coordination?.pauseAfterPublishJobLock?.();
+            await tx.publishJob.update({
+              where: { id: jobId },
+              data: {
+                status: "claimed",
+                claimedAt: at,
+                claimedBy: workerId,
+                attemptCount: { increment: 1 },
+              },
+            });
+            return tx.publishJob.findUnique({ where: { id: jobId }, include: jobInclude });
+          });
+          return claimed;
+        } catch (error) {
+          if (isPrismaSerializationFailure(error) && attempt < maxAttempts - 1) {
+            continue;
+          }
+          throw error;
+        }
       }
-      return db.publishJob.findUnique({ where: { id: jobId }, include: jobInclude });
+      return null;
     },
 
     async processJob(jobId: string, workerId: string, at = now()) {
