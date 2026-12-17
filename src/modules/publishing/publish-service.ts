@@ -9,6 +9,13 @@ import { isLivePublishPlatform } from "@/modules/posts/platforms";
 import { copyForPlatform } from "@/modules/posts/variants";
 import { aggregatePostStatus } from "@/modules/publishing/aggregate";
 import { defaultBackoffMs, nextBackoffMs } from "@/modules/publishing/backoff";
+import {
+  isManualResendQueuedTarget,
+  manualResendAttemptId,
+  manualResendMarker,
+  postHasPendingManualResend,
+  selectTargetsForEnqueue,
+} from "@/modules/publishing/manual-resend";
 import { createDefaultAdapters, type AdapterRegistry, type PublishOutcome } from "@/server/social";
 import { isVkManualPhoto } from "@/modules/social/vk-manual";
 import { getPublishQueue, type QueueDriver } from "@/server/queue";
@@ -72,6 +79,69 @@ function statusFromKind(kind: PublishAttemptKind) {
 
 function isActiveJob(status: PublishJobStatus) {
   return status === "pending" || status === "claimed" || status === "processing";
+}
+
+async function authorizedManualResendAttemptIds(db: PrismaClient, attemptIds: string[]) {
+  if (attemptIds.length === 0) {
+    return new Set<string>();
+  }
+  const audits = await db.auditLog.findMany({
+    where: { action: AUTHORIZE_MANUAL_RESEND_ACTION, entityId: { in: attemptIds } },
+    select: { entityId: true },
+  });
+  return new Set(audits.map((row) => row.entityId));
+}
+
+type TargetForEligibility = {
+  id: string;
+  status: string;
+  lastError: string | null;
+  platform: string;
+  externalId: string | null;
+};
+
+async function resolveProcessEligibleTargets(
+  db: PrismaClient,
+  targets: TargetForEligibility[],
+  attempts: Array<{ targetId: string; kind: PublishAttemptKind; attemptNumber: number }>,
+  attemptNumber: number,
+) {
+  const manualQueued = targets.filter(isManualResendQueuedTarget);
+  const manualAttemptIds = manualQueued
+    .map((target) => manualResendAttemptId(target.lastError))
+    .filter((id): id is string => Boolean(id));
+  const authorizedManual = await authorizedManualResendAttemptIds(db, manualAttemptIds);
+  const manualResendMode = manualQueued.some((target) => {
+    const id = manualResendAttemptId(target.lastError);
+    return id !== null && authorizedManual.has(id);
+  });
+
+  return targets.filter((target) => {
+    if (target.status === "published" || target.status === "cancelled" || target.status === "requires_manual_check") {
+      return false;
+    }
+
+    const markerAttemptId = manualResendAttemptId(target.lastError);
+
+    if (manualResendMode) {
+      if (target.status !== "queued" || !markerAttemptId || !authorizedManual.has(markerAttemptId)) {
+        return false;
+      }
+      return true;
+    }
+
+    if (markerAttemptId) {
+      return false;
+    }
+
+    if (target.status === "queued" || target.status === "publishing") {
+      return true;
+    }
+    if (target.status === "failed") {
+      return attemptNumber <= 1 || lastAttempt(attempts, target.id)?.kind === "temporary_failure";
+    }
+    return false;
+  });
 }
 
 export function createPublishService(
@@ -238,9 +308,7 @@ export function createPublishService(
     }
     await assertApprovedVersion(db, post);
 
-    const retryable = post.targets.filter((target) =>
-      enqueueableTargetStatuses.includes(target.status as (typeof enqueueableTargetStatuses)[number]),
-    );
+    const retryable = selectTargetsForEnqueue(post.targets);
     if (retryable.length === 0) {
       const allDone = post.targets.every((target) => target.status === "published" || target.status === "cancelled");
       throw new AccessError(
@@ -251,11 +319,12 @@ export function createPublishService(
       );
     }
 
+    const manualResendOnly = postHasPendingManualResend(post.targets);
     const key = jobKey(post.id, version.id);
 
     const result = await db.$transaction(async (tx) => {
       const existing = await tx.publishJob.findUnique({ where: { idempotencyKey: key } });
-      if (existing && isActiveJob(existing.status)) {
+      if (existing && isActiveJob(existing.status) && !manualResendOnly) {
         return { job: existing, created: false as const, dispatch: existing.status === "pending" };
       }
 
@@ -263,17 +332,23 @@ export function createPublishService(
         where: { id: post.id },
         data: { status: "queued" },
       });
-      await tx.postTarget.updateMany({
-        where: { postId: post.id, status: { in: [...enqueueableTargetStatuses] } },
-        data: { status: "queued", lastError: null },
-      });
+      if (!manualResendOnly) {
+        await tx.postTarget.updateMany({
+          where: {
+            postId: post.id,
+            status: { in: [...enqueueableTargetStatuses] },
+            OR: [{ lastError: null }, { NOT: { lastError: { startsWith: "manual_resend:" } } }],
+          },
+          data: { status: "queued", lastError: null },
+        });
+      }
 
       if (existing) {
         const job = await tx.publishJob.update({
           where: { id: existing.id },
           data: {
             status: "pending",
-            attemptCount: 0,
+            ...(manualResendOnly ? {} : { attemptCount: 0 }),
             claimedAt: null,
             claimedBy: null,
             nextAttemptAt: null,
@@ -473,6 +548,9 @@ export function createPublishService(
       if (!attempt || attempt.targetId !== target.id) {
         throw new AccessError(400, "Попытка публикации не найдена.");
       }
+      if (attempt.platform !== target.platform) {
+        throw new AccessError(400, "Попытка не соответствует площадке выбранной цели.");
+      }
       if (attempt.job.workspaceId !== workspaceId || attempt.job.postId !== target.postId) {
         throw new AccessError(400, "Попытка не относится к этой публикации.");
       }
@@ -495,17 +573,17 @@ export function createPublishService(
         throw new AccessError(409, "Указана устаревшая попытка — есть более новая с неопределённым результатом.");
       }
 
-      const inFlightJob = await db.publishJob.findFirst({
-        where: {
-          postId: target.postId,
-          status: { in: ["claimed", "processing"] },
-        },
-      });
-      if (inFlightJob) {
-        throw new AccessError(409, "Задача публикации сейчас обрабатывается. Дождитесь завершения.");
-      }
-
       const result = await db.$transaction(async (tx) => {
+        const inFlightJob = await tx.publishJob.findFirst({
+          where: {
+            postId: target.postId,
+            status: { in: ["claimed", "processing"] },
+          },
+        });
+        if (inFlightJob) {
+          throw new AccessError(409, "Задача публикации сейчас обрабатывается. Дождитесь завершения.");
+        }
+
         const dupAudit = await tx.auditLog.findFirst({
           where: { action: AUTHORIZE_MANUAL_RESEND_ACTION, entityId: attempt.id },
         });
@@ -517,7 +595,7 @@ export function createPublishService(
           where: { id: target.id, status: "requires_manual_check" },
           data: {
             status: "queued",
-            lastError: `manual_resend:${attempt.id}`,
+            lastError: manualResendMarker(attempt.id),
           },
         });
         if (moved.count !== 1) {
@@ -528,22 +606,7 @@ export function createPublishService(
           where: { postId: target.postId },
           orderBy: { createdAt: "desc" },
         });
-        let jobId: string | null = job?.id ?? null;
-        if (job && !isActiveJob(job.status)) {
-          await tx.publishJob.update({
-            where: { id: job.id },
-            data: {
-              status: "pending",
-              nextAttemptAt: null,
-              claimedAt: null,
-              claimedBy: null,
-              lastError: null,
-            },
-          });
-          jobId = job.id;
-        } else if (job && job.status === "pending") {
-          jobId = job.id;
-        }
+        const jobId: string | null = job?.id ?? null;
 
         const audit = await tx.auditLog.create({
           data: {
@@ -560,6 +623,7 @@ export function createPublishService(
               publishAttemptId: attempt.id,
               explicitUserAcknowledgement: true,
               jobId,
+              dispatchDeferred: true,
             }),
           },
         });
@@ -717,18 +781,16 @@ export function createPublishService(
       }
 
       const attemptNumber = claimed.attemptCount;
-      const eligible = claimed.post.targets.filter((target) => {
-        if (target.status === "published" || target.status === "cancelled" || target.status === "requires_manual_check") {
-          return false;
-        }
-        if (target.status === "queued" || target.status === "publishing") {
-          return true;
-        }
-        if (target.status === "failed") {
-          return attemptNumber <= 1 || lastAttempt(claimed.attempts, target.id)?.kind === "temporary_failure";
-        }
-        return false;
+      const liveTargets = await db.postTarget.findMany({
+        where: { postId: claimed.postId },
+        select: { id: true, status: true, lastError: true, platform: true, externalId: true },
       });
+      const eligible = await resolveProcessEligibleTargets(
+        db,
+        liveTargets,
+        claimed.attempts,
+        attemptNumber,
+      );
 
       for (const target of eligible) {
         if (await stopArchivedProjectJob(jobId)) break;
@@ -828,9 +890,14 @@ export function createPublishService(
         orderBy: { attemptNumber: "desc" },
       });
 
-      const temporaryIds = post.targets
-        .filter((target) => target.status === "failed" && lastAttempt(attempts, target.id)?.kind === "temporary_failure")
-        .map((target) => target.id);
+      const skipTemporaryAutoRetry = postHasPendingManualResend(post.targets);
+      const temporaryIds = skipTemporaryAutoRetry
+        ? []
+        : post.targets
+            .filter(
+              (target) => target.status === "failed" && lastAttempt(attempts, target.id)?.kind === "temporary_failure",
+            )
+            .map((target) => target.id);
       const hasUnknown = post.targets.some((target) => target.status === "requires_manual_check");
       const postStatus = aggregatePostStatus(post.targets);
 
