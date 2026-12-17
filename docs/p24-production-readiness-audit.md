@@ -5,7 +5,7 @@
 | **Branch** | `cursor/pr78-pr80-integration-ee77` |
 | **PR** | [#81](https://github.com/mahibaradav-wq/VK-agent-ai/pull/81) (Open, Draft, base `main`, not merged) |
 | **Initial SHA** | `0a9e98807421e69a94763084083fa137ff806a64` |
-| **Final SHA** | _see git on branch after P2.4 commit_ |
+| **Final SHA** | `8fe57b19b1d5c267abf65d99ad1c06081f9364f1` |
 | **Mode** | Cursor Cloud Agent |
 
 ## Model availability (§3)
@@ -119,7 +119,7 @@ Prior production defects **D1–D4** (PR #73) remain fixed with regression tests
 
 ## Full QA (`npm run test:full`)
 
-Run on integration branch after P2.4 commits (see final SHA on branch).
+Executed locally on final SHA `8fe57b1` before push (counts match post-commit tree).
 
 | Stage | Result |
 | --- | --- |
