@@ -5,7 +5,7 @@
 | **Branch** | `cursor/pr78-pr80-integration-ee77` |
 | **PR** | [#81](https://github.com/mahibaradav-wq/VK-agent-ai/pull/81) (Open, Draft, base `main`, not merged) |
 | **Initial SHA** | `0a9e98807421e69a94763084083fa137ff806a64` |
-| **Final SHA** | `2e1127e` (full: `git rev-parse HEAD` on branch; P2.4 code in `8fe57b1`) |
+| **Final SHA** | `df2ba8a01a2db64d91633bbf552d7e84dc38372b` (P2.4 feature commit `8fe57b1`) |
 | **Mode** | Cursor Cloud Agent |
 
 ## Model availability (§3)
