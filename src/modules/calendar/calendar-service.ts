@@ -208,9 +208,9 @@ export function createCalendarService(db: PrismaClient) {
           };
         });
 
-      const merged = [...postEvents, ...draftEvents];
+      let merged = [...postEvents, ...draftEvents];
       if (platformFilter) {
-        return merged.sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime());
+        merged = merged.filter((event) => event.platforms.includes(platformFilter));
       }
       return merged.sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime());
     },

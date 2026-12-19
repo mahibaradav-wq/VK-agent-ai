@@ -293,5 +293,30 @@ export function createMediaService(db: PrismaClient, storage: StorageDriver) {
       await requireProject(workspaceId, media.projectId);
       return media;
     },
+
+    /** Remove an uploaded asset that was never linked to a post or platform draft (e.g. failed attach). */
+    async discardUnattached(
+      userId: string,
+      workspaceId: string,
+      projectId: string,
+      mediaId: string,
+    ) {
+      await access.requirePermission(userId, workspaceId, "media.upload");
+      const media = await this.get(userId, workspaceId, projectId, mediaId);
+      const [postLinks, draftLinks] = await Promise.all([
+        db.postMedia.count({ where: { mediaId } }),
+        db.platformDraftMedia.count({ where: { mediaId } }),
+      ]);
+      if (postLinks + draftLinks > 0) {
+        throw new AccessError(409, "Нельзя удалить медиа, уже прикреплённое к контенту.");
+      }
+      const cleanup = await enqueueMediaCleanup(db, {
+        workspaceId,
+        storageKey: media.storageKey,
+        storageDriver: media.storageDriver,
+      });
+      await processMediaCleanup(db, storage, cleanup.id);
+      await db.mediaAsset.deleteMany({ where: { id: mediaId, workspaceId, projectId } });
+    },
   };
 }

@@ -114,7 +114,15 @@ export async function uploadPlatformDraftMedia(_prev: StudioFormState, formData:
       declaredType: file.type,
       bytes: new Uint8Array(await file.arrayBuffer()),
     });
-    await createContentIdeaService(prisma).attachMedia(userId, workspaceId, projectId, draftId, [asset.id]);
+    try {
+      await createContentIdeaService(prisma).attachMedia(userId, workspaceId, projectId, draftId, [asset.id]);
+    } catch (attachError) {
+      await media.discardUnattached(userId, workspaceId, projectId, asset.id).catch(() => undefined);
+      if (attachError instanceof AccessError) {
+        return { status: "invalid", message: attachError.message };
+      }
+      throw attachError;
+    }
     revalidatePath(`/app/multi-studio/${ideaId}`);
     return { status: "success", message: "Файл прикреплён к черновику." };
   } catch (error) {

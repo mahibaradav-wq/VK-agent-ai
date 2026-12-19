@@ -302,6 +302,17 @@ export function createContentIdeaService(db: PrismaClient) {
     ) {
       await access.requirePermission(userId, workspaceId, "post.update");
       await loadDraftScoped(workspaceId, projectId, draftId);
+      const link = await db.platformDraftMedia.findUnique({
+        where: { draftId_mediaId: { draftId, mediaId } },
+      });
+      if (!link) {
+        throw new AccessError(404, "Медиа не прикреплено к этому черновику.");
+      }
+      const asset = await db.mediaAsset.findUnique({ where: { id: mediaId } });
+      assertWorkspaceBound(workspaceId, asset, "Медиафайл");
+      if (asset!.projectId !== projectId) {
+        throw new AccessError(403, "Медиафайл принадлежит другому проекту.");
+      }
       await db.platformDraftMedia.delete({
         where: { draftId_mediaId: { draftId, mediaId } },
       });
