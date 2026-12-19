@@ -36,13 +36,17 @@ export const previewPlatforms = [
 
 export type PreviewPlatformId = (typeof previewPlatforms)[number]["id"];
 
+export type LivePreviewPlatformId = Extract<PreviewPlatformId, "telegram" | "vk">;
+
 export function isLivePublishPlatform(platform: string) {
   return previewPlatforms.some((item) => item.id === platform && item.live);
 }
 
-export function parsePlatforms(values: string[]) {
-  const allowed = new Set(previewPlatforms.filter((item) => item.live).map((item) => item.id));
-  return [...new Set(values.filter((value) => allowed.has(value as PreviewPlatformId)))] as PreviewPlatformId[];
+export function parsePlatforms(values: string[]): LivePreviewPlatformId[] {
+  const allowed = new Set<LivePreviewPlatformId>(
+    previewPlatforms.filter((item) => item.live).map((item) => item.id as LivePreviewPlatformId),
+  );
+  return [...new Set(values.filter((value): value is LivePreviewPlatformId => allowed.has(value as LivePreviewPlatformId)))];
 }
 
 export function parseStoredPlatforms(value: string) {
@@ -51,5 +55,5 @@ export function parseStoredPlatforms(value: string) {
 
 export function defaultPublishPlatforms(selected?: string[]) {
   const parsed = parsePlatforms(selected ?? []);
-  return parsed.length ? parsed : (["telegram", "vk"] as PreviewPlatformId[]);
+  return parsed.length ? parsed : (["telegram", "vk"] as LivePreviewPlatformId[]);
 }
