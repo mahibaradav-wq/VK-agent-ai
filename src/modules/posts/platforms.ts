@@ -41,7 +41,7 @@ export function isLivePublishPlatform(platform: string) {
 }
 
 export function parsePlatforms(values: string[]) {
-  const allowed = new Set(previewPlatforms.map((item) => item.id));
+  const allowed = new Set(previewPlatforms.filter((item) => item.live).map((item) => item.id));
   return [...new Set(values.filter((value) => allowed.has(value as PreviewPlatformId)))] as PreviewPlatformId[];
 }
 

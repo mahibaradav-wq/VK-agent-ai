@@ -69,5 +69,5 @@ export function studioPlatformLive(platform: string) {
 }
 
 export function allPreviewPlatformIds() {
-  return [...previewPlatforms.map((item) => item.id), "zen", "tiktok", "instagram"] as const;
+  return previewPlatforms.map((item) => item.id);
 }
