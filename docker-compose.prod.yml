@@ -1,10 +1,19 @@
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 services:
   postgres:
     image: postgres:16
     restart: unless-stopped
+    logging: *default-logging
+    security_opt:
+      - no-new-privileges:true
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-polka}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
       POSTGRES_DB: ${POSTGRES_DB:-polka_social}
     volumes:
       - postgres_data:/var/lib/postgresql/data
@@ -12,6 +21,38 @@ services:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-polka} -d ${POSTGRES_DB:-polka_social}"]
       interval: 5s
       timeout: 5s
+      retries: 20
+    networks:
+      - polka
+
+  # Optional. Default production queue stays in PostgreSQL unless REDIS_URL is set.
+  # Start with: docker compose -f docker-compose.prod.yml --profile redis ...
+  # Do not publish 6379 on the host.
+  redis:
+    image: redis:7-alpine
+    profiles: ["redis"]
+    restart: unless-stopped
+    logging: *default-logging
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required for the redis profile}
+    command:
+      [
+        "sh",
+        "-c",
+        "exec redis-server --appendonly yes --requirepass \"$$REDIS_PASSWORD\"",
+      ]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "redis-cli -a \"$$REDIS_PASSWORD\" ping | grep -q PONG",
+        ]
+      interval: 5s
+      timeout: 3s
       retries: 20
     networks:
       - polka
@@ -24,6 +65,9 @@ services:
     image: polka-social:prod
     pull_policy: build
     restart: unless-stopped
+    logging: *default-logging
+    security_opt:
+      - no-new-privileges:true
     env_file:
       - .env.production
     environment:
@@ -59,6 +103,9 @@ services:
     image: polka-social:prod
     pull_policy: never
     restart: unless-stopped
+    logging: *default-logging
+    security_opt:
+      - no-new-privileges:true
     stop_grace_period: 30s
     env_file:
       - .env.production
@@ -68,6 +115,7 @@ services:
       LOCAL_STORAGE_DIR: /app/data/media
       NODE_OPTIONS: --dns-result-order=ipv4first
       POLKA_REQUIRE_PROD_SECRETS: "true"
+      WORKER_HEARTBEAT_PATH: /tmp/polka-worker-heartbeat
     depends_on:
       postgres:
         condition: service_healthy
@@ -77,12 +125,27 @@ services:
       - media_data:/app/data/media
     command: ["npx", "tsx", "src/server/queue/worker.ts"]
     user: "10001:10001"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "const fs=require('fs');const p=process.env.WORKER_HEARTBEAT_PATH||'/tmp/polka-worker-heartbeat';const age=Date.now()-fs.statSync(p).mtimeMs;process.exit(age>=0&&age<30000?0:1)",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 40s
     networks:
       - polka
 
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped
+    logging: *default-logging
+    security_opt:
+      - no-new-privileges:true
     ports:
       - "80:80"
       - "443:443"
@@ -97,12 +160,18 @@ services:
     depends_on:
       app:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "caddy", "version"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
     networks:
       - polka
 
 volumes:
   postgres_data:
   media_data:
+  redis_data:
   caddy_data:
   caddy_config:
 

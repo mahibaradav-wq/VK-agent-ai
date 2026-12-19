@@ -1,6 +1,7 @@
 import { Worker } from "bullmq";
 import IORedis from "ioredis";
 import dns from "node:dns";
+import { writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -57,6 +58,17 @@ export function startMediaCleanupRecovery() {
     });
   mediaCleanupRun = run;
   return run;
+}
+
+export function workerHeartbeatPath(env: Record<string, string | undefined> = process.env) {
+  return env.WORKER_HEARTBEAT_PATH?.trim() || "/tmp/polka-worker-heartbeat";
+}
+
+export async function writeWorkerHeartbeat(
+  filePath = workerHeartbeatPath(),
+  now = Date.now(),
+) {
+  await writeFile(filePath, `${now}\n`, { mode: 0o600 });
 }
 
 export async function runWorkerTick(id = workerId) {
@@ -211,7 +223,10 @@ async function main() {
   }
 
   await startWorkerLoop({
-    runTick: () => runWorkerTick(workerId),
+    runTick: async () => {
+      await runWorkerTick(workerId);
+      await writeWorkerHeartbeat();
+    },
     onTickError: (error) => {
       console.error("[polka-worker] poll failed", sanitizeDiagnosticError(error));
     },

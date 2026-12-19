@@ -118,6 +118,7 @@ check_vps_syntax() {
     scripts/vps-pull.sh \
     scripts/vps-migrate.sh \
     scripts/vps-rollback.sh \
+    scripts/backup-rotate.sh \
     scripts/tests/vps-ops.test.sh \
     scripts/test-full.sh \
     scripts/check-docker-image-composition.sh \

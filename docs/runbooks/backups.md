@@ -65,3 +65,12 @@ bash scripts/restore-vps.sh
 - Не храните резервные копии в Git, публичной папке сайта или внутри томов приложения.
 
 Эти скрипты добавляют процедуру, но не создают расписание автоматически. Для автоматизации нужен отдельный планировщик на VPS и защищённое внешнее хранилище.
+
+Ротация локальных комплектов (по умолчанию dry-run, хранит 14 последних timestamp):
+
+```bash
+BACKUP_DIR=/opt/polka-social-backups KEEP_BACKUPS=14 bash scripts/backup-rotate.sh
+CONFIRM_ROTATE=YES BACKUP_DIR=/opt/polka-social-backups KEEP_BACKUPS=14 bash scripts/backup-rotate.sh
+```
+
+Ротация не заменяет внешнюю копию и не проверялась на живом VPS этим заданием.

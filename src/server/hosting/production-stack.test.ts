@@ -45,14 +45,25 @@ describe("production hosting stack", () => {
     expect(worker).toContain("assertProductionCabinetGuards");
     expect(compose).toContain("stop_grace_period: 30s");
     expect(compose).toContain('user: "10001:10001"');
+    expect(compose).toContain("WORKER_HEARTBEAT_PATH");
+    expect(compose).toContain("max-size:");
+    expect(compose).toContain("no-new-privileges:true");
+    expect(compose).toContain("POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required");
+    expect(compose).toContain('profiles: ["redis"]');
+    expect(compose).not.toMatch(/"6379:6379"/);
   });
 
   it("does not publish PostgreSQL and health JSON names no secrets", () => {
     const health = read("src/app/api/health/route.ts");
     expect(compose).not.toMatch(/"5432:5432"/);
     expect(health).toContain('db: "up"');
+    expect(health).toContain("storage");
     expect(health).not.toContain("DATABASE_URL");
     expect(health).not.toContain("AUTH_SECRET");
+    const localCompose = read("docker-compose.yml");
+    expect(localCompose).toContain("127.0.0.1:5432:5432");
+    expect(localCompose).toContain("127.0.0.1:6379:6379");
+    expect(localCompose).not.toMatch(/^\s+- "5432:5432"/m);
   });
 
   it("gives the app IPv6 so outbound APIs can use dual-stack", () => {
@@ -71,6 +82,7 @@ describe("production hosting stack", () => {
     expect(caddy).toContain("{$SITE_DOMAIN}");
     expect(caddy).toContain("www.{$SITE_DOMAIN}");
     expect(caddy).toContain("Strict-Transport-Security");
+    expect(caddy).toContain("max_size 40MB");
   });
 
   it("keeps server-action origins and upload limits fail-safe for the cabinet", () => {
