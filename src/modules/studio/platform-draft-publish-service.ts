@@ -7,7 +7,6 @@ import {
   assertWorkspaceBound,
 } from "@/modules/access/permissions";
 import { createAccessService } from "@/modules/access/access-service";
-import { studioPlatformMeta } from "@/modules/studio/platforms";
 import type { DraftAdapterRegistry } from "@/server/social/draft-adapter-types";
 import { createDefaultDraftAdapters } from "@/server/social/create-draft-adapters";
 
@@ -16,6 +15,11 @@ function idempotencyKey(draftId: string, versionId: string) {
 }
 
 const terminalJob: PublishJobStatus[] = ["completed", "failed", "requires_manual_check"];
+const retryableJob: PublishJobStatus[] = ["failed", "requires_manual_check"];
+
+function isUniqueConflict(error: unknown) {
+  return Boolean(error && typeof error === "object" && "code" in error && error.code === "P2002");
+}
 
 export function createPlatformDraftPublishService(
   db: PrismaClient,
@@ -59,33 +63,59 @@ export function createPlatformDraftPublishService(
         throw new AccessError(409, "Эта версия уже отправлена (защита от повтора).");
       }
 
-      const job = await db.$transaction(async (tx) => {
-        if (options?.scheduledAt) {
-          await tx.platformDraft.update({
-            where: { id: draftId },
-            data: { scheduledAt: options.scheduledAt, status: "scheduled" },
-          });
-        } else {
-          await tx.platformDraft.update({
-            where: { id: draftId },
-            data: { status: "queued" },
-          });
-        }
-        return tx.platformDraftPublishJob.create({
-          data: {
-            workspaceId,
-            projectId,
-            draftId,
-            draftVersionId: version.id,
-            platform: draft.platform,
-            idempotencyKey: key,
-            createdById: userId,
-            status: "pending",
-          },
-        });
-      });
+      try {
+        const job = await db.$transaction(async (tx) => {
+          if (options?.scheduledAt) {
+            await tx.platformDraft.update({
+              where: { id: draftId },
+              data: { scheduledAt: options.scheduledAt, status: "scheduled" },
+            });
+          } else {
+            await tx.platformDraft.update({
+              where: { id: draftId },
+              data: { status: "queued" },
+            });
+          }
 
-      return job;
+          if (existing && retryableJob.includes(existing.status)) {
+            return tx.platformDraftPublishJob.update({
+              where: { id: existing.id },
+              data: {
+                status: "pending",
+                lastError: null,
+                externalId: null,
+              },
+            });
+          }
+
+          return tx.platformDraftPublishJob.create({
+            data: {
+              workspaceId,
+              projectId,
+              draftId,
+              draftVersionId: version.id,
+              platform: draft.platform,
+              idempotencyKey: key,
+              createdById: userId,
+              status: "pending",
+            },
+          });
+        });
+
+        return job;
+      } catch (error) {
+        if (!isUniqueConflict(error)) {
+          throw error;
+        }
+        const raced = await db.platformDraftPublishJob.findUnique({ where: { idempotencyKey: key } });
+        if (raced && !terminalJob.includes(raced.status)) {
+          return raced;
+        }
+        if (raced?.status === "completed") {
+          throw new AccessError(409, "Эта версия уже отправлена (защита от повтора).");
+        }
+        throw error;
+      }
     },
 
     async processJob(jobId: string) {
@@ -101,13 +131,17 @@ export function createPlatformDraftPublishService(
       }
 
       assertWorkspaceBound(job.workspaceId, job, "Задание публикации");
+      const claimed = await db.platformDraftPublishJob.updateMany({
+        where: { id: jobId, status: "pending" },
+        data: { status: "processing", attemptCount: { increment: 1 } },
+      });
+      if (claimed.count !== 1) {
+        return db.platformDraftPublishJob.findUnique({ where: { id: jobId } });
+      }
+
       const adapter = adapters.get(job.platform);
       const mediaKeys = job.draft.media.map((item) => item.media.storageKey);
 
-      await db.platformDraftPublishJob.update({
-        where: { id: jobId },
-        data: { status: "processing", attemptCount: { increment: 1 } },
-      });
       await db.platformDraft.update({
         where: { id: job.draftId },
         data: { status: "publishing" },
@@ -125,8 +159,7 @@ export function createPlatformDraftPublishService(
         mediaKeys,
       });
 
-      const meta = studioPlatformMeta(job.platform);
-      const manual = adapter.integrationMode === "manual_export";
+      const liveSuccess = adapter.integrationMode === "live";
 
       if (outcome.kind === "success") {
         return db.$transaction(async (tx) => {
@@ -141,7 +174,7 @@ export function createPlatformDraftPublishService(
           await tx.platformDraft.update({
             where: { id: job.draftId },
             data: {
-              status: manual || meta?.livePublish === false ? "requires_manual_publishing" : "published",
+              status: liveSuccess ? "published" : "requires_manual_publishing",
             },
           });
           return tx.platformDraftPublishJob.findUnique({ where: { id: jobId } });

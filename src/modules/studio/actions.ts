@@ -57,8 +57,9 @@ export async function savePlatformDraft(_prev: StudioFormState, formData: FormDa
     const title = readField(formData, "title");
     const subtitle = readField(formData, "subtitle");
     const body = readField(formData, "body");
+    const platform = readField(formData, "platform");
     const bodyJsonRaw = readField(formData, "bodyJson");
-    const bodyJson = bodyJsonRaw ? parseBodyJson(bodyJsonRaw) : undefined;
+    const bodyJson = bodyJsonRaw ? parseBodyJson(bodyJsonRaw, platform) : undefined;
 
     await createContentIdeaService(prisma).updateDraftVersion(userId, workspaceId, projectId, draftId, {
       title,

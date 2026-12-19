@@ -12,6 +12,7 @@ import { createAuthService } from "@/modules/auth/auth-service";
 import { createMediaService } from "@/modules/media/media-service";
 import { MAX_IMAGE_BYTES, MAX_VIDEO_BYTES } from "@/modules/media/file-validation";
 import { encodeSlideshowMp4 } from "@/modules/ai/video-encode";
+import { PROJECT_COOKIE, WORKSPACE_COOKIE } from "@/modules/access/app-context";
 import { createProjectService } from "@/modules/projects/project-service";
 import { prisma } from "@/server/db/prisma";
 import { createTelegramAdapter } from "@/server/social/telegram-adapter";
@@ -79,6 +80,10 @@ async function createOwner(label: string) {
     projectId: project.id,
     cookie: `${COOKIE_NAME}=${jwt}`,
   };
+}
+
+function cabinetCookie(owner: { cookie: string; workspaceId: string; projectId: string }) {
+  return `${owner.cookie}; ${WORKSPACE_COOKIE}=${owner.workspaceId}; ${PROJECT_COOKIE}=${owner.projectId}`;
 }
 
 describe("PR73 Block B6/B7: Media storage isolation/containment/missing file & disabled billing", () => {
@@ -205,14 +210,21 @@ describe("PR73 Block B6/B7: Media storage isolation/containment/missing file & d
     await expect(media.readFile(ownerB.userId, ownerB.workspaceId, ownerB.projectId, asset.id)).rejects.toMatchObject({
       status: 403,
     });
-    cookieJar.value = ownerB.cookie;
+    cookieJar.value = cabinetCookie(ownerB);
     const strangerResp = await getMediaRoute(new Request(`http://127.0.0.1:3000/api/media/${asset.id}`), {
       params: Promise.resolve({ id: asset.id }),
     });
     expect(strangerResp.status).toBe(404);
 
+    const projectB = await projects.create(ownerA.userId, ownerA.workspaceId, { name: "B6-other-project" });
+    cookieJar.value = cabinetCookie({ ...ownerA, projectId: projectB.id });
+    const otherProjectResp = await getMediaRoute(new Request(`http://127.0.0.1:3000/api/media/${asset.id}`), {
+      params: Promise.resolve({ id: asset.id }),
+    });
+    expect(otherProjectResp.status).toBe(404);
+
     // Owner A -> 200 with inline/download headers
-    cookieJar.value = ownerA.cookie;
+    cookieJar.value = cabinetCookie(ownerA);
     const okResp = await getMediaRoute(new Request(`http://127.0.0.1:3000/api/media/${asset.id}?download=1`), {
       params: Promise.resolve({ id: asset.id }),
     });
@@ -233,6 +245,7 @@ describe("PR73 Block B6/B7: Media storage isolation/containment/missing file & d
     await expect(media.readFile(ownerA.userId, ownerA.workspaceId, ownerA.projectId, asset.id)).rejects.toMatchObject({
       status: 404,
     });
+    cookieJar.value = cabinetCookie(ownerA);
     const missingResp = await getMediaRoute(new Request(`http://127.0.0.1:3000/api/media/${asset.id}`), {
       params: Promise.resolve({ id: asset.id }),
     });

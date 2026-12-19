@@ -68,8 +68,12 @@ test("multi-studio full path: edit, media, versions, calendar, queue", async ({ 
 
   await page.goto(`/app/calendar?date=${localSlot.slice(0, 10)}`);
   await expect(page.getByText("Календарь").first()).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByTestId("calendar-platform-filter")).toBeVisible();
+  await page.getByTestId("calendar-platform-filter").getByRole("link", { name: "ВКонтакте" }).click();
+  await expect(page).toHaveURL(/platform=vk/);
   const calendarEvent = page.locator("article").filter({ hasText: "слот" }).first();
   await expect(calendarEvent.getByTestId("calendar-draft-media")).toBeVisible({ timeout: 15_000 });
+  await expect(calendarEvent.getByRole("button", { name: "Перенести" })).toHaveCount(0);
   await expect(calendarEvent.getByRole("link", { name: "Мульти-студия" })).toBeVisible({ timeout: 15_000 });
   await calendarEvent.getByRole("link", { name: "Мульти-студия" }).click();
   await page.waitForURL(/\/app\/multi-studio\/[^/]+/, { timeout: 15_000 });

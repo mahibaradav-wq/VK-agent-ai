@@ -18,7 +18,7 @@ const ideaInclude = {
   drafts: {
     orderBy: { platform: "asc" as const },
     include: {
-      versions: { orderBy: { number: "desc" as const }, take: 3 },
+      versions: { orderBy: { number: "desc" as const } },
       media: { include: { media: true }, orderBy: { sortOrder: "asc" as const } },
       socialAccount: true,
       publishJobs: { orderBy: { createdAt: "desc" as const }, take: 5 },
@@ -193,7 +193,9 @@ export function createContentIdeaService(db: PrismaClient) {
       }
 
       const bodyJson =
-        input.bodyJson != null ? serializeBodyJson(input.bodyJson) : serializeBodyJson(parseBodyJson(currentVersion(draft.versions)?.bodyJson ?? "{}"));
+        input.bodyJson != null
+          ? serializeBodyJson(parseBodyJson(serializeBodyJson(input.bodyJson), draft.platform))
+          : serializeBodyJson(parseBodyJson(currentVersion(draft.versions)?.bodyJson ?? "{}", draft.platform));
 
       return db.$transaction(async (tx) => {
         const version = await appendVersion(tx, {
@@ -394,6 +396,9 @@ export function createContentIdeaService(db: PrismaClient) {
       if (socialAccountId) {
         const account = await db.socialAccount.findUnique({ where: { id: socialAccountId } });
         assertWorkspaceBound(workspaceId, account, "Социальный аккаунт");
+        if (account!.projectId !== projectId) {
+          throw new AccessError(403, "Аккаунт принадлежит другому проекту.");
+        }
         if (account!.platform !== draft.platform) {
           throw new AccessError(400, "Аккаунт не относится к этой площадке.");
         }

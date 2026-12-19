@@ -1,4 +1,5 @@
 import { auth } from "@/auth";
+import { getAppContext } from "@/modules/access/app-context";
 import { createMediaService } from "@/modules/media/media-service";
 import { prisma } from "@/server/db/prisma";
 import { storage } from "@/server/storage";
@@ -21,8 +22,20 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
   }
 
   try {
+    const { activeMembership, activeProject } = await getAppContext(session.user.id);
+    if (!activeMembership || !activeProject) {
+      return new Response("Медиафайл не найден.", { status: 404 });
+    }
+    if (media.workspaceId !== activeMembership.workspaceId || media.projectId !== activeProject.id) {
+      return new Response("Медиафайл не найден.", { status: 404 });
+    }
     const service = createMediaService(prisma, storage);
-    const bound = await service.assertReadable(session.user.id, media.workspaceId, media.id);
+    const bound = await service.assertReadable(
+      session.user.id,
+      activeMembership.workspaceId,
+      activeProject.id,
+      media.id,
+    );
     const file = await service.readFile(session.user.id, bound.workspaceId, bound.projectId, bound.id);
     const download = new URL(request.url).searchParams.get("download") === "1";
     const filename = encodeURIComponent(file.media.originalName);

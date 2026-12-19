@@ -12,7 +12,7 @@
 | TikTok    | manual_export | Content Posting API / Direct Post требуют одобрения приложения. |
 | Instagram | manual_export | Graph API — бизнес-аккаунт, Meta OAuth, `instagram_content_publish`. |
 
-Mock-адаптеры не выдаются за живые интеграции: статус `requires_manual_publishing` или simulated external id.
+Mock-адаптеры не выдаются за живые интеграции: после тестовой очереди статус черновика `requires_manual_publishing`, external id остаётся simulated/manual. Статус `published` выставляется только адаптером с `integrationMode: live`.
 
 ## Маршруты
 

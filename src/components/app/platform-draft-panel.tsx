@@ -54,7 +54,7 @@ export function PlatformDraftPanel({
   const [bodyJson, setBodyJson] = useState(draft.bodyJson);
   const [scheduleLocal, setScheduleLocal] = useState(draft.scheduledAtLocal);
   const meta = studioPlatformMeta(draft.platform);
-  const parsedBody = parseBodyJson(bodyJson);
+  const parsedBody = parseBodyJson(bodyJson, draft.platform);
 
   async function onEnqueue() {
     const form = new FormData();
@@ -97,6 +97,7 @@ export function PlatformDraftPanel({
             <input type="hidden" name="projectId" value={projectId} />
             <input type="hidden" name="draftId" value={draft.id} />
             <input type="hidden" name="ideaId" value={ideaId} />
+            <input type="hidden" name="platform" value={draft.platform} />
             <input type="hidden" name="bodyJson" value={bodyJson} />
             <label className="text-sm">
               Заголовок

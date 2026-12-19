@@ -39,6 +39,14 @@ export type PlatformDraftBody =
   | TikTokDraftBody
   | InstagramDraftBody;
 
+const kindByPlatform: Record<string, PlatformDraftBody["kind"]> = {
+  vk: "vk_wall_post",
+  telegram: "telegram_channel",
+  zen: "zen_article",
+  tiktok: "tiktok_short",
+  instagram: "instagram",
+};
+
 export function defaultBodyJson(platform: string): PlatformDraftBody {
   switch (platform) {
     case "vk":
@@ -56,16 +64,30 @@ export function defaultBodyJson(platform: string): PlatformDraftBody {
   }
 }
 
-export function parseBodyJson(raw: string): PlatformDraftBody {
+function isKnownKind(kind: unknown): kind is PlatformDraftBody["kind"] {
+  return (
+    kind === "vk_wall_post" ||
+    kind === "telegram_channel" ||
+    kind === "zen_article" ||
+    kind === "tiktok_short" ||
+    kind === "instagram"
+  );
+}
+
+export function parseBodyJson(raw: string, platform?: string): PlatformDraftBody {
+  const fallback = defaultBodyJson(platform ?? "vk");
   try {
     const parsed = JSON.parse(raw) as PlatformDraftBody;
-    if (parsed && typeof parsed === "object" && "kind" in parsed) {
+    if (parsed && typeof parsed === "object" && "kind" in parsed && isKnownKind(parsed.kind)) {
+      if (platform && kindByPlatform[platform] && parsed.kind !== kindByPlatform[platform]) {
+        return fallback;
+      }
       return parsed;
     }
   } catch {
     /* fall through */
   }
-  return { kind: "vk_wall_post", hashtags: [] };
+  return fallback;
 }
 
 export function serializeBodyJson(body: PlatformDraftBody) {

@@ -1,3 +1,4 @@
+import { cookies } from "next/headers";
 import { notFound } from "next/navigation";
 
 import { auth } from "@/auth";
@@ -9,7 +10,7 @@ import { createPageMetadata } from "@/lib/metadata";
 import { getAppContext } from "@/modules/access/app-context";
 import { hasPermission } from "@/modules/access/permissions";
 import { createContentIdeaService } from "@/modules/studio/content-idea-service";
-import { utcToLocalInput } from "@/modules/calendar/timezone";
+import { parseTimezone, TIMEZONE_COOKIE, utcToLocalInput } from "@/modules/calendar/timezone";
 import { studioPlatformMeta } from "@/modules/studio/platforms";
 import { prisma } from "@/server/db/prisma";
 
@@ -31,6 +32,7 @@ export default async function MultiStudioIdeaPage({ params }: { params: Promise<
   if (!activeMembership || !activeProject) {
     return <StatusBanner tone="warning">Выберите проект.</StatusBanner>;
   }
+  const timezone = parseTimezone((await cookies()).get(TIMEZONE_COOKIE)?.value || "Europe/Moscow");
 
   const studio = createContentIdeaService(prisma);
   let idea;
@@ -64,7 +66,7 @@ export default async function MultiStudioIdeaPage({ params }: { params: Promise<
         promptKind: row.promptKind,
         createdAt: row.createdAt.toISOString(),
       })),
-      scheduledAtLocal: draft.scheduledAt ? utcToLocalInput(draft.scheduledAt, "Europe/Moscow") : "",
+      scheduledAtLocal: draft.scheduledAt ? utcToLocalInput(draft.scheduledAt, timezone) : "",
       lastJobStatus: draft.publishJobs[0]?.status ?? "",
     };
   });
@@ -87,6 +89,7 @@ export default async function MultiStudioIdeaPage({ params }: { params: Promise<
           ideaBrief={idea.brief}
           drafts={drafts}
           canEdit={canEdit}
+          timezone={timezone}
         />
       </div>
     </Container>

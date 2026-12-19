@@ -6,7 +6,6 @@ import {
   AccessError,
   assertActiveProject,
   assertProjectResource,
-  assertWorkspaceBound,
 } from "@/modules/access/permissions";
 import { createAccessService } from "@/modules/access/access-service";
 import { validateMediaFile } from "@/modules/media/file-validation";
@@ -17,6 +16,7 @@ import {
   processMediaCleanup,
   processPendingMediaCleanupJobs,
   reconcileLateUploadObject,
+  lockMediaAssetsForMutation,
   releaseMediaCleanup,
   reserveMediaCleanup,
   resolveDriverMismatchUploadReservation,
@@ -285,12 +285,12 @@ export function createMediaService(db: PrismaClient, storage: StorageDriver) {
       }
     },
 
-    /** Resolve media by id for same-workspace callers (e.g. streaming route) without trusting client projectId. */
-    async assertReadable(userId: string, workspaceId: string, mediaId: string) {
+    /** Resolve media by id for streaming after the caller project is known. */
+    async assertReadable(userId: string, workspaceId: string, projectId: string, mediaId: string) {
       await access.requirePermission(userId, workspaceId, "media.view");
+      await requireProject(workspaceId, projectId);
       const media = await db.mediaAsset.findUnique({ where: { id: mediaId } });
-      assertWorkspaceBound(workspaceId, media, "Медиафайл");
-      await requireProject(workspaceId, media.projectId);
+      assertProjectResource(workspaceId, projectId, media, "Медиафайл");
       return media;
     },
 
@@ -303,20 +303,23 @@ export function createMediaService(db: PrismaClient, storage: StorageDriver) {
     ) {
       await access.requirePermission(userId, workspaceId, "media.upload");
       const media = await this.get(userId, workspaceId, projectId, mediaId);
-      const [postLinks, draftLinks] = await Promise.all([
-        db.postMedia.count({ where: { mediaId } }),
-        db.platformDraftMedia.count({ where: { mediaId } }),
-      ]);
-      if (postLinks + draftLinks > 0) {
-        throw new AccessError(409, "Нельзя удалить медиа, уже прикреплённое к контенту.");
-      }
+      await db.$transaction(async (tx) => {
+        await lockMediaAssetsForMutation(tx, workspaceId, [mediaId]);
+        const [postLinks, draftLinks] = await Promise.all([
+          tx.postMedia.count({ where: { mediaId } }),
+          tx.platformDraftMedia.count({ where: { mediaId } }),
+        ]);
+        if (postLinks + draftLinks > 0) {
+          throw new AccessError(409, "Нельзя удалить медиа, уже прикреплённое к контенту.");
+        }
+        await tx.mediaAsset.deleteMany({ where: { id: mediaId, workspaceId, projectId } });
+      });
       const cleanup = await enqueueMediaCleanup(db, {
         workspaceId,
         storageKey: media.storageKey,
         storageDriver: media.storageDriver,
       });
       await processMediaCleanup(db, storage, cleanup.id);
-      await db.mediaAsset.deleteMany({ where: { id: mediaId, workspaceId, projectId } });
     },
   };
 }

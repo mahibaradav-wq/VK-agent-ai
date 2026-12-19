@@ -164,6 +164,7 @@ model Project {
   mediaAssets            MediaAsset[]
   contentIdeas           ContentIdea[]
   platformDrafts         PlatformDraft[]
+  platformDraftPublishJobs PlatformDraftPublishJob[]
 
   @@index([workspaceId, archivedAt])
 }
@@ -934,10 +935,12 @@ model PlatformDraftPublishJob {
   createdAt      DateTime         @default(now())
   updatedAt      DateTime         @updatedAt
   workspace      Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  project        Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
   draft          PlatformDraft      @relation(fields: [draftId], references: [id], onDelete: Cascade)
   draftVersion   PlatformDraftVersion @relation(fields: [draftVersionId], references: [id], onDelete: Cascade)
   createdBy      User?            @relation(fields: [createdById], references: [id], onDelete: SetNull)
 
   @@index([workspaceId, status, updatedAt])
   @@index([draftId, status])
+  @@index([projectId])
 }

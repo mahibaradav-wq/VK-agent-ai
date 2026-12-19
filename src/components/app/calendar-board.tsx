@@ -38,6 +38,9 @@ function statusLabel(status: string) {
   if (status === "published") {
     return "вышло";
   }
+  if (status === "requires_manual_publishing") {
+    return "ручная публикация";
+  }
   if (status === "scheduled") {
     return "слот";
   }
@@ -100,13 +103,15 @@ function EventCard({
       >
         {event.kind === "platform_draft" ? "Мульти-студия" : "Редактор"}
       </Link>
-      <CalendarEventForm
-        workspaceId={workspaceId}
-        postId={event.postId}
-        localDateTime={event.localInput}
-        timezone={event.timezone}
-        canEdit={canEdit && event.status !== "requires_manual_check" && event.status !== "published"}
-      />
+      {event.kind === "post" ? (
+        <CalendarEventForm
+          workspaceId={workspaceId}
+          postId={event.postId}
+          localDateTime={event.localInput}
+          timezone={event.timezone}
+          canEdit={canEdit && event.status !== "requires_manual_check" && event.status !== "published"}
+        />
+      ) : null}
     </article>
   );
 }

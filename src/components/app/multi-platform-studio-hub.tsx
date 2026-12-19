@@ -135,6 +135,7 @@ export function MultiStudioIdeaWorkspace({
   ideaBrief,
   drafts,
   canEdit,
+  timezone,
 }: {
   workspaceId: string;
   projectId: string;
@@ -143,6 +144,7 @@ export function MultiStudioIdeaWorkspace({
   ideaBrief: string;
   drafts: PlatformDraftView[];
   canEdit: boolean;
+  timezone: string;
 }) {
   return (
     <div className="flex flex-col gap-6">
@@ -159,6 +161,7 @@ export function MultiStudioIdeaWorkspace({
             ideaId={ideaId}
             draft={draft}
             canEdit={canEdit}
+            timezone={timezone}
           />
         ))}
       </div>

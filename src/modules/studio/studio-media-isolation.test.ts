@@ -88,7 +88,7 @@ describe("studio platform draft media isolation", () => {
     expect(file.media.mimeType).toBe("image/png");
     expect(file.bytes.byteLength).toBeGreaterThan(0);
 
-    const readable = await media.assertReadable(owner.userId, owner.workspaceId, asset.id);
+    const readable = await media.assertReadable(owner.userId, owner.workspaceId, owner.projectId, asset.id);
     expect(readable.id).toBe(asset.id);
 
     await ideas.detachMedia(owner.userId, owner.workspaceId, owner.projectId, vk.id, asset.id);
@@ -209,6 +209,27 @@ describe("studio platform draft media isolation", () => {
     expect(await prisma.platformDraftMedia.count({ where: { mediaId: asset.id } })).toBe(0);
   });
 
+  it("refuses to discard media that is already attached to a draft", async () => {
+    const owner = await registerOwner("discard-attached");
+    const { media } = await localMediaService();
+    const idea = await ideas.createIdea(owner.userId, owner.workspaceId, owner.projectId, {
+      title: "Вложение",
+      brief: "нельзя удалить",
+    });
+    const draft = idea.drafts.find((item) => item.platform === "vk")!;
+    const asset = await media.upload(owner.userId, owner.workspaceId, owner.projectId, {
+      filename: "attached.png",
+      declaredType: "image/png",
+      bytes: png,
+    });
+    await ideas.attachMedia(owner.userId, owner.workspaceId, owner.projectId, draft.id, [asset.id]);
+    await expectAccess(
+      media.discardUnattached(owner.userId, owner.workspaceId, owner.projectId, asset.id),
+      409,
+    );
+    expect(await prisma.mediaAsset.findUnique({ where: { id: asset.id } })).not.toBeNull();
+  });
+
   it("blocks cross-workspace streaming via assertReadable", async () => {
     if (!defaultStorage.ready) {
       return;
@@ -221,7 +242,21 @@ describe("studio platform draft media isolation", () => {
       declaredType: "image/png",
       bytes: png,
     });
-    await expectAccess(media.assertReadable(b.userId, b.workspaceId, asset.id), 403);
+    await expectAccess(media.assertReadable(b.userId, b.workspaceId, b.projectId, asset.id), 403);
     await expectAccess(media.readFile(b.userId, b.workspaceId, b.projectId, asset.id), 403);
+  });
+
+  it("blocks cross-project streaming via assertReadable", async () => {
+    const owner = await registerOwner("stream-proj");
+    const projectB = await projects.create(owner.userId, owner.workspaceId, { name: "Проект B stream" });
+    const { media } = await localMediaService();
+    const assetB = await media.upload(owner.userId, owner.workspaceId, projectB.id, {
+      filename: "b.png",
+      declaredType: "image/png",
+      bytes: png,
+    });
+    await expectAccess(media.assertReadable(owner.userId, owner.workspaceId, owner.projectId, assetB.id), 403);
+    const readable = await media.assertReadable(owner.userId, owner.workspaceId, projectB.id, assetB.id);
+    expect(readable.id).toBe(assetB.id);
   });
 });
