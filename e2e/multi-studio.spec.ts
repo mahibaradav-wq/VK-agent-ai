@@ -24,7 +24,7 @@ test("multi-studio: one idea creates five independent drafts", async ({ page }) 
 
   await page.waitForURL(/\/app\/multi-studio\//, { timeout: 20_000 });
   await expect(page.getByRole("heading", { name: "Пять материалов" })).toBeVisible();
-  await expect(page.getByText(ideaTitle)).toBeVisible();
+  await expect(page.getByRole("heading", { name: ideaTitle, level: 2 })).toBeVisible();
   for (const label of ["ВКонтакте", "Telegram", "Яндекс Дзен", "TikTok", "Instagram"]) {
     await expect(page.getByRole("heading", { name: label, exact: true })).toBeVisible();
   }
