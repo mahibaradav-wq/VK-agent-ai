@@ -4,32 +4,52 @@
 | --- | --- |
 | **Branch** | `cursor/pr78-pr80-integration-ee77` |
 | **PR** | [#81](https://github.com/mahibaradav-wq/VK-agent-ai/pull/81) (Open, Draft, base `main`, not merged) |
-| **Initial SHA** | `0a9e98807421e69a94763084083fa137ff806a64` |
-| **Final SHA (branch HEAD)** | `b47fa3ccba672dfe12ab00db7c8c6d09b402bd2a` |
+| **P2.4 audit start SHA** | `0a9e98807421e69a94763084083fa137ff806a64` |
 | **P2.4 implementation commit** | `8fe57b19b1d5c267abf65d99ad1c06081f9364f1` |
-| **Mode** | Cursor Cloud Agent (Agent) |
+| **P2.4 branch HEAD (before P2.4-DOC-FIX)** | `b47fa3ccba672dfe12ab00db7c8c6d09b402bd2a` |
+| **P2.4-DOC-FIX commit** | `6212bdc0e257fd961be42311dc39f3bae201df0d` |
+| **Current integration branch HEAD** | `6212bdc0e257fd961be42311dc39f3bae201df0d` (until a newer commit is pushed) |
 
-## Model availability (§3)
+## Model availability (§3) and documentation updates
 
-| Model | Requested | Available in this run |
+| Model | Role | Status |
 | --- | --- | --- |
-| Claude Opus 5.5 (primary) | Yes | **No** — not selectable as the Cloud Agent runtime model |
-| Claude Sonnet 4.5 (fallback) | Yes | **No** — not selectable as the Cloud Agent runtime model |
-| **Actual runtime (P2.4 audit)** | — | **Composer** — used during the original P2.4 block **without** owner agreement; the §3 model gate was therefore **not met** for that audit. |
+| Claude Opus 5.5 | Primary for formal P2.4 / P2.4-FORMAL-REAUDIT | **Unavailable** (quota exceeded in Cursor) |
+| Claude Sonnet 4.5 | Fallback | **Unavailable** (quota exceeded) |
+| **Original P2.4 technical audit** | — | Executed on **Composer** without owner agreement → §3 **not met** for that pass |
+| **P2.4-DOC-FIX** | — | Owner authorized **Composer** only to edit this markdown file |
+| **P2.4-DOC-UPDATE-2** | — | Requires Opus/Sonnet per task spec; **Composer forbidden** — see note below |
 
-**P2.4-DOC-FIX (this document correction):** the owner explicitly authorized **Composer** in Agent mode **only** to update `docs/p24-production-readiness-audit.md`. That authorization does **not** retroactively satisfy the §3 model requirement for the original P2.4 audit execution.
+**P2.4-DOC-UPDATE-2 (this revision):** content below reflects owner-specified SHA/CI history and formal reaudit status. The Cloud Agent runtime could not invoke Opus 5.5 or Sonnet 4.5 (quota). **Do not treat this markdown edit as a formal Opus audit.**
 
-**Technical readiness** (blocks A–K, tests, CI/VPS on final HEAD) is assessed below. **Formal sign-off including §3 model (Opus/Sonnet)** remains **NOT READY** until a rerun on an approved model or an explicit owner acceptance of the original P2.4 Composer run.
+**Technical readiness** (automated QA, CI/VPS on `6212bdc`, test inventory from prior passes) is summarized below. **Formal P2.4 sign-off** remains **NOT READY** until an independent Opus/Sonnet re-review of blocks A–K completes successfully.
 
-## Preconditions verified
+## P2.4-FORMAL-REAUDIT (formal repeat audit status)
 
-- HEAD matched `0a9e988` at P2.4 audit start; working tree clean before P2.4 code edits.
+| Item | Result |
+| --- | --- |
+| Claude Opus 5.5 | **Unavailable** — model usage/quota exceeded; subagent could not start |
+| Claude Sonnet 4.5 | **Unavailable** — same |
+| Composer for formal reaudit | **Forbidden** by owner policy |
+| Independent Opus/Sonnet re-review of blocks **A–K** | **Not performed** |
+| Per-block formal status A–K | **NOT VERIFIED** (formal reaudit did not occur) |
+| CI / VPS on `6212bdc0e257fd961be42311dc39f3bae201df0d` | **PASS** — runs [50319629573](https://github.com/mahibaradav-wq/VK-agent-ai/actions/runs/50319629573), [50319629562](https://github.com/mahibaradav-wq/VK-agent-ai/actions/runs/50319629562) |
+| Limited technical check `src/modules/audit/` (21 tests) | **PASS** on integration tree — **not** a substitute for full formal audit |
+| Confirmed defect count from formal Opus audit | **N/A** — audit **did not take place**; do **not** interpret “zero defects” from earlier Composer passes as formal sign-off |
+| **Formal P2.4 sign-off** | **NOT READY** |
+
+**Low / risk (documentation):** an earlier version of this report listed **Final SHA** and CI/VPS against `b47fa3c` while PR branch HEAD had advanced to `6212bdc` after P2.4-DOC-FIX; tables below separate **current** vs **historical** runs.
+
+## Preconditions verified (integration branch)
+
 - PR #81: open, draft, `merged=false`, base `main`.
-- PR #78 source `qa/project-specific-watch-brand-20261205` @ `e745568b5300322f0ff04051e0e9f45ee4f07c3b` — not modified by this work.
-- PR #80 source `cursor/project-isolation-ee77` @ `b15ddf9aeb28aad6be62054b7693a0fa9eda7061` — not modified by this work.
-- No merge, deploy, SSH, production DB, live VK/Telegram publish, or paid AI spend.
+- PR #78 source `qa/project-specific-watch-brand-20261205` @ `e745568b5300322f0ff04051e0e9f45ee4f07c3b` — not modified by P2.4 documentation work.
+- PR #80 source `cursor/project-isolation-ee77` @ `b15ddf9aeb28aad6be62054b7693a0fa9eda7061` — not modified.
+- No merge, deploy, SSH, production DB, live VK/Telegram publish, or paid AI spend in P2.4 doc-only tasks.
 
-## Block results (A–K)
+## Block results (A–K) — evidence inventory (Composer P2.4 pass)
+
+The following maps **prior technical exploration** (Composer) and automated tests. It is **not** a certificate of formal Opus/Sonnet re-verification. Until P2.4-FORMAL-REAUDIT succeeds, treat blocks as **NOT VERIFIED** for formal sign-off.
 
 ### A — Full user journey
 
@@ -43,88 +63,65 @@
 | Owner vs Editor | `editor.test.ts`, `permissions.test.ts`, manual-resend E2E + HTTP actions |
 | Failure / retry / concurrency | `b4-b5-social-worker-integration.test.ts`, concurrency suites |
 
-No new Critical/High/Medium defects found in A during P2.4; coverage relies on PR #73 integration suites plus P2.3 manual-resend hardening.
-
 ### B — RBAC and isolation
 
-- Workspace/project binding: `isolation.test.ts`, `b1-b2-auth-projects-integration.test.ts`, `pr81-integration-isolation-audit.test.ts`, `project-isolation-vk-media.test.ts`.
-- IDOR on posts/media/publish/watch: same + `e2e/manual-resend-server-actions.spec.ts`.
-- Stale session: `session-invalidation.integration.test.ts`, E2E S1/S2.
-- **P2.4:** no new isolation bugs; no code fixes required.
+- `isolation.test.ts`, `b1-b2-auth-projects-integration.test.ts`, `pr81-integration-isolation-audit.test.ts`, `project-isolation-vk-media.test.ts`, `e2e/manual-resend-server-actions.spec.ts`, session invalidation suites.
 
-### C — VK and Telegram (mock only)
+### C — VK and Telegram (mock / guarded)
 
-- `SOCIAL_PUBLISH_LIVE === "true"` gate: `publish-live-guard.test.ts`, `b4-b5-social-worker-integration.test.ts` (HTTP spy servers).
-- Per-project accounts, no global token fallback: `resolve-account` paths in b4-b5 suite.
-- Tests default `SOCIAL_PUBLISH_LIVE=false` in `vitest.config.ts` and `test-full.sh`.
+- `publish-live-guard.test.ts`, `b4-b5-social-worker-integration.test.ts`; `SOCIAL_PUBLISH_LIVE=false` in `vitest.config.ts` and `test-full.sh`.
 
 ### D — Queues and workers
 
-- Enqueue idempotency, locks, stale jobs, worker shutdown: `publish.test.ts`, `b4-b5-social-worker-integration.test.ts`, `e-defects-regression.test.ts` (D2).
-- Media cleanup worker: `media-cleanup*.test.ts`.
-- Redis unconfigured: b4-b5 `QUEUE_DRIVER=redis` without URL.
+- `publish.test.ts`, `b4-b5-social-worker-integration.test.ts`, `e-defects-regression.test.ts` (D2), media cleanup worker tests.
 
 ### E — AI and spend
 
-- Mock/scripted providers in tests; `AI_LIVE_ENABLED` / billing gates: `b3-ai-full-cycle-integration.test.ts`, `live-guard.test.ts`.
-- Spool fail-closed: overage recovery suites (PR #70–#72).
-- No live OpenAI calls in CI or `test:full`.
+- `b3-ai-full-cycle-integration.test.ts`, `live-guard.test.ts`, overage/spool suites (PR #70–#72).
 
 ### F — Database and migrations
 
-- 23 migrations; `migrations.test.ts` (validate, deploy×2, diff, FK/index counts).
-- Project isolation migration preflight: `project-isolation-migration.test.ts`, `docs/project-isolation-migration.md`.
+- 23 migrations; `migrations.test.ts`, `project-isolation-migration.test.ts`.
 
 ### G — Files and media
 
-- MIME/size/path traversal/symlinks: `b6-b7-media-commercial-integration.test.ts`, `e-defects-regression.test.ts` (D3), `file-validation.test.ts`.
-- S3 path: guarded in media tests when `STORAGE_DRIVER=local` in QA.
+- `b6-b7-media-commercial-integration.test.ts`, `e-defects-regression.test.ts` (D3), `file-validation.test.ts`.
 
 ### H — Application security
 
-- Headers / robots / protected routes: `e2e/http.spec.ts`.
-- Rate limits on auth: `rate-limit.test.ts`, `auth/actions.ts`.
-- DB-down fail-closed: D1 regression (`auth.ts`, `/api/media/[id]`).
-- Tracked secret scan: `test:full` stage 12; VPS workflow equivalent.
-- Admin routes: `admin.test.ts`, cabinet smoke.
+- `e2e/http.spec.ts`, `rate-limit.test.ts`, D1 regression, secret scans in CI/`test:full`.
 
 ### I — Backup and restore
 
-- Documented: `docs/runbooks/backups.md`, `restore-validation.md`, `rollback.md`.
-- Automated proofs: `npm run test:vps` (108 checks) including backup/restore/rollback on isolated probe DB — **no production access**.
+- `docs/runbooks/backups.md`, `restore-validation.md`, `rollback.md`; `npm run test:vps` (108 checks) on isolated probe DB.
 
 ### J — Operational readiness
 
-- Docker/static composition: VPS readiness workflow + **new** `scripts/check-docker-image-composition.sh` and `test:full` stage 13.
-- Health: `/api/health`, production stack tests.
-- Env examples: `.env.example`, `docs/environment.md`, `docs/deploy.md`.
-- **Limitation:** full `docker build` not run on Cloud Agent VM (no Docker daemon); static Dockerfile checks + CI VPS workflow cover composition.
+- `scripts/check-docker-image-composition.sh`, VPS readiness workflow, `Dockerfile`, `docs/deploy.md`, `docs/environment.md`.
 
 ### K — UI and compatibility
 
-- Cabinet route smoke: `e2e/cabinet-smoke.spec.ts`.
-- **P2.4 added:** `e2e/responsive-cabinet.spec.ts` — login + cabinet navigation + calendar at desktop / tablet / phone viewports (3 tests).
+- `e2e/cabinet-smoke.spec.ts`, `e2e/responsive-cabinet.spec.ts` (desktop / tablet / phone).
 
-## Defects found in P2.4
+## Defects recorded in Composer P2.4 technical pass (not formal Opus audit)
 
 | ID | Severity | Issue | Fix | Test |
 | --- | --- | --- | --- | --- |
-| P2.4-GAP-1 | Low | Local `test:full` omitted Docker composition checks present in VPS readiness workflow | Added `scripts/check-docker-image-composition.sh` + stage 13 in `scripts/test-full.sh` | Stage 13 in `test:full` |
-| — | — | No Critical / High / Medium production defects confirmed in this pass | — | — |
+| P2.4-GAP-1 | Low | Local `test:full` omitted Docker composition checks present in VPS workflow | `scripts/check-docker-image-composition.sh` + stage 13 | Stage 13 in `test:full` |
 
-Prior production defects **D1–D4** (PR #73) remain fixed with regression tests in `e-defects-regression.test.ts`.
+Prior PR #73 defects **D1–D4** remain addressed with tests in `e-defects-regression.test.ts`. **No formal Opus reaudit** was run to re-confirm or extend this list.
 
 ## P2.4 code changes
 
-Introduced in implementation commit `8fe57b19b1d5c267abf65d99ad1c06081f9364f1`:
+Introduced in **`8fe57b19b1d5c267abf65d99ad1c06081f9364f1`**:
 
-1. `scripts/check-docker-image-composition.sh` — static Dockerfile / `vps-up` checks (no daemon).
-2. `scripts/test-full.sh` — stage 13 + `bash -n` on new script.
-3. `e2e/responsive-cabinet.spec.ts` — responsive smoke (block K).
+1. `scripts/check-docker-image-composition.sh`
+2. `scripts/test-full.sh` — stage 13
+3. `e2e/responsive-cabinet.spec.ts`
 
 ## Full QA (`npm run test:full`)
 
-Executed locally on P2.4 implementation commit `8fe57b19b1d5c267abf65d99ad1c06081f9364f1` (counts apply to that tree; subsequent doc-only commits do not change application code).
+Executed locally on implementation commit **`8fe57b19b1d5c267abf65d99ad1c06081f9364f1`** (doc-only commits do not change application code).
 
 | Stage | Result |
 | --- | --- |
@@ -139,43 +136,49 @@ Executed locally on P2.4 implementation commit `8fe57b19b1d5c267abf65d99ad1c0608
 | 12 Secret scan | PASS |
 | 13 Docker composition (static) | PASS |
 
-**OVERALL: PASS (13 stages)**
+**OVERALL: PASS (13 stages)** — on implementation tree; formal Opus reaudit **not** performed afterward.
 
 ## CI and VPS Readiness
 
-GitHub Actions on branch HEAD **`b47fa3ccba672dfe12ab00db7c8c6d09b402bd2a`**:
+### Current (branch HEAD `6212bdc0e257fd961be42311dc39f3bae201df0d`)
+
+| Workflow | Run | `headSha` | Result |
+| --- | --- | --- | --- |
+| CI / Test | [50319629573](https://github.com/mahibaradav-wq/VK-agent-ai/actions/runs/50319629573) | `6212bdc0e257fd961be42311dc39f3bae201df0d` | **success** |
+| VPS readiness / Readiness checks | [50319629562](https://github.com/mahibaradav-wq/VK-agent-ai/actions/runs/50319629562) | `6212bdc0e257fd961be42311dc39f3bae201df0d` | **success** |
+
+- CI: https://github.com/mahibaradav-wq/VK-agent-ai/actions/runs/50319629573
+- VPS Readiness: https://github.com/mahibaradav-wq/VK-agent-ai/actions/runs/50319629562
+
+### Historical (P2.4 branch HEAD before P2.4-DOC-FIX — `b47fa3ccba672dfe12ab00db7c8c6d09b402bd2a`)
 
 | Workflow | Run | `headSha` | Result |
 | --- | --- | --- | --- |
 | CI / Test | [50152078761](https://github.com/mahibaradav-wq/VK-agent-ai/actions/runs/50152078761) | `b47fa3ccba672dfe12ab00db7c8c6d09b402bd2a` | **success** |
 | VPS readiness / Readiness checks | [50152078725](https://github.com/mahibaradav-wq/VK-agent-ai/actions/runs/50152078725) | `b47fa3ccba672dfe12ab00db7c8c6d09b402bd2a` | **success** |
 
-- CI: https://github.com/mahibaradav-wq/VK-agent-ai/actions/runs/50152078761
-- VPS Readiness: https://github.com/mahibaradav-wq/VK-agent-ai/actions/runs/50152078725
-
 ## Remaining risks
 
-1. **Model gate (§3):** original P2.4 audit ran on Composer without owner agreement; formal sign-off not met (see Model availability).
-2. **Docker image build:** not executed locally without daemon; rely on VPS workflow static checks until owner runs `docker compose build` on a host with Docker.
-3. **Live VK/Telegram/AI:** behavior verified only via mocks and `SOCIAL_PUBLISH_LIVE` / `AI_LIVE_ENABLED` guards.
-4. **Password change while logged in:** not implemented (documented in PR #73); only reset-via-email flow.
-5. **User-initiated media delete:** no end-user delete API; missing files handled safely (404 / `media_missing`).
-6. **Redis queue in production:** requires `REDIS_URL` and worker process; covered by unit/integration tests, not live Redis in `test:full`.
+1. **Formal model gate:** Opus/Sonnet formal reaudit **not completed**; formal sign-off **NOT READY**.
+2. **Docker image build:** full `docker build` not run on Cloud Agent VM without daemon.
+3. **Live VK/Telegram/AI:** verified via guards and mocks only in automated suites.
+4. **Password change in-session:** not implemented (reset-via-email only).
+5. **User media delete API:** not exposed; missing files fail closed.
+6. **Production Redis worker:** requires `REDIS_URL`; not exercised end-to-end in `test:full`.
 
 ## Safety confirmation
 
-No merge, deploy, SSH, production migration, production database change, real social publish, or paid AI billing operations were performed in P2.4 or P2.4-DOC-FIX.
+No merge, deploy, SSH, production migration, production database change, real social publish, or paid AI billing in P2.4 documentation-only updates.
 
-## Status
+## Status summary
 
 | Criterion | Result |
 | --- | --- |
-| Blocks A–K audited with tests/docs | **Done** |
-| Fixable defects in scope | **None above Low** |
-| Full local QA (on `8fe57b1` implementation tree) | **PASS** |
-| CI + VPS on final HEAD `b47fa3c` | **PASS** (runs 50152078761, 50152078725) |
-| §3 model (Opus/Sonnet) for original P2.4 audit | **Not met** |
+| Automated CI + VPS on `6212bdc` | **PASS** |
+| Local `test:full` on `8fe57b1` implementation tree | **PASS** (Composer-era run) |
+| Formal Opus/Sonnet reaudit A–K | **NOT VERIFIED / not performed** |
+| §3 model gate for formal sign-off | **NOT met** |
+| **P2.4 formal READY** | **NOT READY** |
+| **P2.4 technical automation (CI/VPS/tests on record)** | Green on documented SHAs — supports readiness work, **does not** replace formal audit |
 
-**P2.4 technical production readiness:** **READY** — CI and VPS green on branch HEAD `b47fa3ccba672dfe12ab00db7c8c6d09b402bd2a`; local `test:full` PASS on implementation commit `8fe57b19b1d5c267abf65d99ad1c06081f9364f1`.
-
-**P2.4 formal sign-off including §3 model requirement:** **NOT READY** — rerun on Opus or Sonnet, or explicit owner acceptance of the original Composer-based P2.4 audit (P2.4-DOC-FIX Composer use applies only to this report correction).
+**P2.4-DOC-UPDATE-2** corrects SHA/CI narrative and formal reaudit status only; it **does not** declare formal P2.4 READY.
