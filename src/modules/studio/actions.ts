@@ -7,8 +7,11 @@ import { auth } from "@/auth";
 import { AccessError } from "@/modules/access/permissions";
 import { parseBodyJson } from "@/modules/studio/body-json";
 import { createContentIdeaService } from "@/modules/studio/content-idea-service";
+import { createMediaService } from "@/modules/media/media-service";
 import { createPlatformDraftPublishService } from "@/modules/studio/platform-draft-publish-service";
 import { prisma } from "@/server/db/prisma";
+import { storage } from "@/server/storage";
+import { localDateTimeToUtc, parseTimezone } from "@/modules/calendar/timezone";
 
 export type StudioFormState = {
   status: "idle" | "invalid" | "success";
@@ -86,6 +89,115 @@ export async function regeneratePlatformDraft(formData: FormData): Promise<Studi
     await createContentIdeaService(prisma).regenerateDraftFromIdea(userId, workspaceId, projectId, draftId);
     revalidatePath(`/app/multi-studio/${ideaId}`);
     return { status: "success", message: "Материал пересобран по шаблону площадки (без платного AI)." };
+  } catch (error) {
+    if (error instanceof AccessError) {
+      return { status: "invalid", message: error.message };
+    }
+    throw error;
+  }
+}
+
+export async function uploadPlatformDraftMedia(_prev: StudioFormState, formData: FormData): Promise<StudioFormState> {
+  try {
+    const userId = await requireUserId();
+    const workspaceId = readField(formData, "workspaceId");
+    const projectId = readField(formData, "projectId");
+    const draftId = readField(formData, "draftId");
+    const ideaId = readField(formData, "ideaId");
+    const file = formData.get("file");
+    if (!(file instanceof File) || file.size === 0) {
+      return { status: "invalid", message: "Выберите файл." };
+    }
+    const media = createMediaService(prisma, storage);
+    const asset = await media.upload(userId, workspaceId, projectId, {
+      filename: file.name,
+      declaredType: file.type,
+      bytes: new Uint8Array(await file.arrayBuffer()),
+    });
+    await createContentIdeaService(prisma).attachMedia(userId, workspaceId, projectId, draftId, [asset.id]);
+    revalidatePath(`/app/multi-studio/${ideaId}`);
+    return { status: "success", message: "Файл прикреплён к черновику." };
+  } catch (error) {
+    if (error instanceof AccessError) {
+      return { status: "invalid", message: error.message };
+    }
+    throw error;
+  }
+}
+
+export async function detachPlatformDraftMedia(_prev: StudioFormState, formData: FormData): Promise<StudioFormState> {
+  try {
+    const userId = await requireUserId();
+    const workspaceId = readField(formData, "workspaceId");
+    const projectId = readField(formData, "projectId");
+    const draftId = readField(formData, "draftId");
+    const ideaId = readField(formData, "ideaId");
+    const mediaId = readField(formData, "mediaId");
+    await createContentIdeaService(prisma).detachMedia(userId, workspaceId, projectId, draftId, mediaId);
+    revalidatePath(`/app/multi-studio/${ideaId}`);
+    return { status: "success", message: "Медиа отвязано." };
+  } catch (error) {
+    if (error instanceof AccessError) {
+      return { status: "invalid", message: error.message };
+    }
+    throw error;
+  }
+}
+
+export async function schedulePlatformDraft(_prev: StudioFormState, formData: FormData): Promise<StudioFormState> {
+  try {
+    const userId = await requireUserId();
+    const workspaceId = readField(formData, "workspaceId");
+    const projectId = readField(formData, "projectId");
+    const draftId = readField(formData, "draftId");
+    const ideaId = readField(formData, "ideaId");
+    const localDateTime = readField(formData, "localDateTime");
+    const timezone = parseTimezone(readField(formData, "timezone") || "Europe/Moscow");
+    const scheduledAt = localDateTime ? localDateTimeToUtc(localDateTime, timezone) : null;
+    await createContentIdeaService(prisma).scheduleDraft(userId, workspaceId, projectId, draftId, scheduledAt);
+    revalidatePath(`/app/multi-studio/${ideaId}`);
+    revalidatePath("/app/calendar");
+    return { status: "success", message: scheduledAt ? "Материал запланирован." : "Расписание снято." };
+  } catch (error) {
+    if (error instanceof AccessError) {
+      return { status: "invalid", message: error.message };
+    }
+    throw error;
+  }
+}
+
+export async function restorePlatformDraftVersion(_prev: StudioFormState, formData: FormData): Promise<StudioFormState> {
+  try {
+    const userId = await requireUserId();
+    const workspaceId = readField(formData, "workspaceId");
+    const projectId = readField(formData, "projectId");
+    const draftId = readField(formData, "draftId");
+    const ideaId = readField(formData, "ideaId");
+    const versionNumber = Number(readField(formData, "versionNumber"));
+    if (!Number.isFinite(versionNumber)) {
+      return { status: "invalid", message: "Некорректный номер версии." };
+    }
+    await createContentIdeaService(prisma).restoreVersion(userId, workspaceId, projectId, draftId, versionNumber);
+    revalidatePath(`/app/multi-studio/${ideaId}`);
+    return { status: "success", message: `Восстановлена версия ${versionNumber}.` };
+  } catch (error) {
+    if (error instanceof AccessError) {
+      return { status: "invalid", message: error.message };
+    }
+    throw error;
+  }
+}
+
+export async function generatePlatformDraftAi(_prev: StudioFormState, formData: FormData): Promise<StudioFormState> {
+  try {
+    const userId = await requireUserId();
+    const workspaceId = readField(formData, "workspaceId");
+    const projectId = readField(formData, "projectId");
+    const draftId = readField(formData, "draftId");
+    const ideaId = readField(formData, "ideaId");
+    await createContentIdeaService(prisma).regenerateDraftFromIdea(userId, workspaceId, projectId, draftId);
+    revalidatePath(`/app/multi-studio/${ideaId}`);
+    return { status: "success", message: "Контент пересобран (шаблон / mock AI, без платных вызовов)." };
   } catch (error) {
     if (error instanceof AccessError) {
       return { status: "invalid", message: error.message };

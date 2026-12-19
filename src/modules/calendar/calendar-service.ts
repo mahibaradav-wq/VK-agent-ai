@@ -4,7 +4,8 @@ import { DateTime } from "luxon";
 import { AccessError, assertActiveProject, assertWorkspaceBound } from "@/modules/access/permissions";
 import { createAccessService } from "@/modules/access/access-service";
 import { localDateTimeToUtc, parseTimezone, utcToDisplay, utcToLocalInput } from "@/modules/calendar/timezone";
-import { parsePlatforms } from "@/modules/posts/platforms";
+import { isLivePublishPlatform, parsePlatforms } from "@/modules/posts/platforms";
+import { isStudioPlatform } from "@/modules/studio/platforms";
 import { createPostService } from "@/modules/posts/post-service";
 import { copyForPlatform } from "@/modules/posts/variants";
 import { isVkManualPhoto } from "@/modules/social/vk-manual";
@@ -71,7 +72,11 @@ export function createCalendarService(db: PrismaClient) {
     ) {
       await access.requirePermission(userId, workspaceId, "post.view");
       const viewTimezone = parseTimezone(input.timezone);
-      const platform = input.platform ? parsePlatforms([input.platform])[0] : undefined;
+      const platformFilter = input.platform?.trim();
+      const livePlatform =
+        platformFilter && isLivePublishPlatform(platformFilter) ? parsePlatforms([platformFilter])[0] : undefined;
+      const studioPlatform = platformFilter && isStudioPlatform(platformFilter) ? platformFilter : undefined;
+      const platform = livePlatform;
       const status = parseStatus(input.status);
       const query = input.query?.trim();
 
@@ -111,7 +116,7 @@ export function createCalendarService(db: PrismaClient) {
         orderBy: { startsAt: "asc" },
       });
 
-      return rows.map((row) => {
+      const postEvents = rows.map((row) => {
         const version = row.post.versions[0];
         const vkCopy = version ? copyForPlatform(version, "vk") : { title: "", body: "" };
         const vkTarget = row.post.targets.find((target) => target.platform === "vk");
@@ -120,6 +125,7 @@ export function createCalendarService(db: PrismaClient) {
             (vkTarget.status === "requires_manual_check" || isVkManualPhoto(null, vkTarget.lastError)),
         );
         return {
+          kind: "post" as const,
           id: row.id,
           postId: row.postId,
           workspaceId: row.workspaceId,
@@ -139,6 +145,74 @@ export function createCalendarService(db: PrismaClient) {
           vkManualCopy: vkWallCopy(vkCopy.title, vkCopy.body),
         };
       });
+
+      const draftRows =
+        status && status !== "scheduled"
+          ? []
+          : await db.platformDraft.findMany({
+        where: {
+          workspaceId,
+          projectId: input.projectId || undefined,
+          scheduledAt: { gte: input.from, lt: input.to },
+          platform: studioPlatform,
+          project: { is: { archivedAt: null } },
+          ...(status === "scheduled" ? { status: "scheduled" } : {}),
+          ...(query
+            ? {
+                versions: {
+                  some: {
+                    supersededAt: null,
+                    OR: [
+                      { title: { contains: query, mode: "insensitive" } },
+                      { body: { contains: query, mode: "insensitive" } },
+                    ],
+                  },
+                },
+              }
+            : {}),
+        },
+        include: {
+          project: true,
+          versions: { where: { supersededAt: null }, take: 1, orderBy: { number: "desc" } },
+          idea: true,
+        },
+        orderBy: { scheduledAt: "asc" },
+      });
+
+      const draftEvents = draftRows
+        .filter((row) => row.scheduledAt)
+        .map((row) => {
+          const startsAt = row.scheduledAt!;
+          const version = row.versions[0];
+          return {
+            kind: "platform_draft" as const,
+            id: `draft-${row.id}`,
+            postId: "",
+            draftId: row.id,
+            ideaId: row.ideaId,
+            workspaceId: row.workspaceId,
+            startsAt,
+            timezone: viewTimezone,
+            localInput: utcToLocalInput(startsAt, viewTimezone),
+            viewDay: utcToLocalInput(startsAt, viewTimezone).slice(0, 10),
+            displayTime: utcToDisplay(startsAt, viewTimezone),
+            status: row.status,
+            title: version?.title ?? row.idea.title,
+            projectId: row.projectId,
+            projectName: row.project.name,
+            projectColor: row.project.color,
+            platforms: [row.platform],
+            mediaIds: [],
+            vkManual: false,
+            vkManualCopy: "",
+          };
+        });
+
+      const merged = [...postEvents, ...draftEvents];
+      if (platformFilter) {
+        return merged.sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime());
+      }
+      return merged.sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime());
     },
 
     async schedule(

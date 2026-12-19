@@ -10,7 +10,9 @@ import { createAccessService } from "@/modules/access/access-service";
 import { lockMediaAssetsForMutation } from "@/modules/media/media-cleanup";
 import { parseBodyJson, serializeBodyJson, type PlatformDraftBody } from "@/modules/studio/body-json";
 import { generateDraftFromIdeaTemplate } from "@/modules/studio/studio-template-generator";
-import { isStudioPlatform, studioPlatformMeta, studioPlatformOrder, type StudioPlatformId } from "@/modules/studio/platforms";
+import { createStudioAiService, type StudioAiGenerateResult } from "@/modules/studio/studio-ai-service";
+import type { AiProvider } from "@/server/ai/types";
+import { isStudioPlatform, studioPlatformMeta, studioPlatformOrder } from "@/modules/studio/platforms";
 
 const ideaInclude = {
   drafts: {
@@ -219,22 +221,38 @@ export function createContentIdeaService(db: PrismaClient) {
       projectId: string,
       draftId: string,
     ) {
+      return this.generateDraftContent(userId, workspaceId, projectId, draftId, null);
+    },
+
+    async generateDraftContent(
+      userId: string,
+      workspaceId: string,
+      projectId: string,
+      draftId: string,
+      aiProvider: AiProvider | null,
+    ) {
       await access.requirePermission(userId, workspaceId, "ai.generate");
       const draft = await loadDraftScoped(workspaceId, projectId, draftId);
       if (!isStudioPlatform(draft.platform)) {
         throw new AccessError(400, "Неизвестная площадка.");
       }
       const idea = await loadIdeaScoped(workspaceId, projectId, draft.ideaId);
-      const generated = generateDraftFromIdeaTemplate(draft.platform as StudioPlatformId, {
-        title: idea.title,
-        brief: idea.brief,
-      });
+      const generated: StudioAiGenerateResult = await createStudioAiService(db, aiProvider).generateForPlatform(
+        userId,
+        workspaceId,
+        draft.platform,
+        { title: idea.title, brief: idea.brief },
+      );
 
       return db.$transaction(async (tx) => {
         const version = await appendVersion(tx, {
           draftId,
           createdById: userId,
-          ...generated,
+          title: generated.title,
+          subtitle: generated.subtitle,
+          body: generated.body,
+          bodyJson: generated.bodyJson,
+          promptKind: generated.promptKind,
         });
         await tx.platformDraft.update({
           where: { id: draftId },
@@ -272,6 +290,84 @@ export function createContentIdeaService(db: PrismaClient) {
             update: { sortOrder: index },
           });
         }
+      });
+    },
+
+    async detachMedia(
+      userId: string,
+      workspaceId: string,
+      projectId: string,
+      draftId: string,
+      mediaId: string,
+    ) {
+      await access.requirePermission(userId, workspaceId, "post.update");
+      await loadDraftScoped(workspaceId, projectId, draftId);
+      await db.platformDraftMedia.delete({
+        where: { draftId_mediaId: { draftId, mediaId } },
+      });
+    },
+
+    async restoreVersion(
+      userId: string,
+      workspaceId: string,
+      projectId: string,
+      draftId: string,
+      versionNumber: number,
+    ) {
+      await access.requirePermission(userId, workspaceId, "post.update");
+      const draft = await loadDraftScoped(workspaceId, projectId, draftId);
+      const source = draft.versions.find((item) => item.number === versionNumber);
+      if (!source) {
+        throw new AccessError(404, "Версия не найдена.");
+      }
+      return db.$transaction(async (tx) => {
+        const version = await appendVersion(tx, {
+          draftId,
+          createdById: userId,
+          title: source.title,
+          subtitle: source.subtitle,
+          body: source.body,
+          bodyJson: source.bodyJson,
+          promptKind: `restore:v${versionNumber}`,
+        });
+        await tx.platformDraft.update({
+          where: { id: draftId },
+          data: { status: "in_editing" },
+        });
+        return version;
+      });
+    },
+
+    async scheduleDraft(
+      userId: string,
+      workspaceId: string,
+      projectId: string,
+      draftId: string,
+      scheduledAt: Date | null,
+    ) {
+      await access.requirePermission(userId, workspaceId, "post.update");
+      const draft = await loadDraftScoped(workspaceId, projectId, draftId);
+      if (draft.status === "queued" || draft.status === "publishing") {
+        throw new AccessError(409, "Нельзя менять расписание во время отправки.");
+      }
+      if (draft.status === "published" && scheduledAt) {
+        throw new AccessError(409, "Опубликованный материал нельзя перенести в расписание.");
+      }
+      return db.platformDraft.update({
+        where: { id: draftId },
+        data: {
+          scheduledAt,
+          status: scheduledAt ? "scheduled" : draft.status === "scheduled" ? "ready" : draft.status,
+        },
+      });
+    },
+
+    async listVersions(userId: string, workspaceId: string, projectId: string, draftId: string) {
+      await access.requirePermission(userId, workspaceId, "post.view");
+      await loadDraftScoped(workspaceId, projectId, draftId);
+      return db.platformDraftVersion.findMany({
+        where: { draftId },
+        orderBy: { number: "desc" },
       });
     },
 

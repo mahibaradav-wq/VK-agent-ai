@@ -9,6 +9,7 @@ import { createPageMetadata } from "@/lib/metadata";
 import { getAppContext } from "@/modules/access/app-context";
 import { hasPermission } from "@/modules/access/permissions";
 import { createContentIdeaService } from "@/modules/studio/content-idea-service";
+import { utcToLocalInput } from "@/modules/calendar/timezone";
 import { studioPlatformMeta } from "@/modules/studio/platforms";
 import { prisma } from "@/server/db/prisma";
 
@@ -53,6 +54,18 @@ export default async function MultiStudioIdeaPage({ params }: { params: Promise<
       bodyJson: version?.bodyJson ?? "{}",
       versionNumber: version?.number ?? 0,
       integrationHint: meta?.hint ?? "",
+      media: draft.media.map((row) => ({
+        id: row.media.id,
+        mimeType: row.media.mimeType,
+        filename: row.media.originalName,
+      })),
+      versions: draft.versions.map((row) => ({
+        number: row.number,
+        promptKind: row.promptKind,
+        createdAt: row.createdAt.toISOString(),
+      })),
+      scheduledAtLocal: draft.scheduledAt ? utcToLocalInput(draft.scheduledAt, "Europe/Moscow") : "",
+      lastJobStatus: draft.publishJobs[0]?.status ?? "",
     };
   });
 

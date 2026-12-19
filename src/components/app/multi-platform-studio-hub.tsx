@@ -121,6 +121,10 @@ export type PlatformDraftView = {
   bodyJson: string;
   versionNumber: number;
   integrationHint: string;
+  media: Array<{ id: string; mimeType: string; filename: string }>;
+  versions: Array<{ number: number; promptKind: string; createdAt: string }>;
+  scheduledAtLocal: string;
+  lastJobStatus: string;
 };
 
 export function MultiStudioIdeaWorkspace({

@@ -9,8 +9,11 @@ import type { CalendarView } from "@/modules/calendar/timezone";
 import { startOfWeek } from "@/modules/calendar/timezone";
 
 export type CalendarEvent = {
+  kind: "post" | "platform_draft";
   id: string;
   postId: string;
+  draftId?: string;
+  ideaId?: string;
   workspaceId: string;
   localInput: string;
   viewDay: string;
@@ -75,8 +78,15 @@ function EventCard({
             </a>
           ))
         : null}
-      <Link href={`/app/posts/${event.postId}`} className="mt-1 inline-block text-xs font-semibold text-brand-dark">
-        Редактор
+      <Link
+        href={
+          event.kind === "platform_draft" && event.ideaId
+            ? `/app/multi-studio/${event.ideaId}#draft-${event.draftId ?? ""}`
+            : `/app/posts/${event.postId}`
+        }
+        className="mt-1 inline-block text-xs font-semibold text-brand-dark"
+      >
+        {event.kind === "platform_draft" ? "Мульти-студия" : "Редактор"}
       </Link>
       <CalendarEventForm
         workspaceId={workspaceId}

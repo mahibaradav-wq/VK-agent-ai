@@ -41,4 +41,8 @@ test("multi-studio: one idea creates five independent drafts", async ({ page }) 
   const tgBodyAfter = await telegramCard.locator("textarea").first().inputValue();
   expect(tgBodyAfter).toBe(tgBodyBefore);
   await expect(vkCard.locator('input[name="title"]')).toHaveValue(vkOnly);
+
+  await vkCard.getByRole("button", { name: "В тестовую очередь" }).click();
+  await page.waitForTimeout(1500);
+  await expect(vkCard.getByText(/Последняя очередь:/)).toBeVisible({ timeout: 15_000 });
 });

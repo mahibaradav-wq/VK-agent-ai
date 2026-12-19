@@ -22,3 +22,11 @@ Mock-адаптеры не выдаются за живые интеграции
 ## Очередь
 
 `PlatformDraftPublishJob` — отдельная от `PublishJob` постов; idempotency key по draft + version.
+
+## P2.5 (завершение)
+
+- Медиа: загрузка/отвязка в панели черновика (`uploadPlatformDraftMedia`, `attachMedia`).
+- Версии: восстановление (`restoreVersion`).
+- Календарь: `scheduledAt` на `PlatformDraft`, события `kind: platform_draft` в `calendar-service.list`.
+- TikTok / Instagram: отдельные поля UI (`TikTokDraftFields`, `InstagramDraftFields`).
+- AI: `studio-ai-service` + mock-провайдер (`name: mock|scripted`), без платных вызовов по умолчанию.
