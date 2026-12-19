@@ -55,7 +55,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ffmpeg postgresql-client
       - name: Shell syntax
-        run: bash -n scripts/lib/vps-common.sh scripts/backup-vps.sh scripts/restore-vps.sh scripts/vps-up.sh scripts/vps-pull.sh scripts/vps-migrate.sh scripts/vps-rollback.sh scripts/tests/vps-ops.test.sh
+        run: bash -n scripts/lib/vps-common.sh scripts/backup-vps.sh scripts/restore-vps.sh scripts/vps-up.sh scripts/vps-pull.sh scripts/vps-migrate.sh scripts/vps-rollback.sh scripts/tests/vps-ops.test.sh scripts/run-acceptance.sh scripts/acceptance/reset-db.sh
       - name: Refuse VPS SSH in this workflow
         run: |
           if grep -E 'uses:[[:space:]]*[[:alnum:]_.-]+/ssh-action' .github/workflows/*.yml; then
@@ -69,6 +69,10 @@ jobs:
       - run: npm run typecheck
       - run: npm run lint
       - run: npm test
+      - name: Acceptance environment guard
+        run: npm run test:acceptance:env
+      - name: Acceptance suite
+        run: npm run test:acceptance
       - name: Isolated VPS probe tests
         run: npm run test:vps
       - name: Production build

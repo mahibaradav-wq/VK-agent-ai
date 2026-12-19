@@ -366,6 +366,9 @@ export function createContentIdeaService(db: PrismaClient) {
       if (draft.status === "published" && scheduledAt) {
         throw new AccessError(409, "Опубликованный материал нельзя перенести в расписание.");
       }
+      if (scheduledAt && Number.isNaN(scheduledAt.getTime())) {
+        throw new AccessError(400, "Укажите локальные дату и время.");
+      }
       return db.platformDraft.update({
         where: { id: draftId },
         data: {

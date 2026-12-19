@@ -120,7 +120,9 @@ check_vps_syntax() {
     scripts/vps-rollback.sh \
     scripts/tests/vps-ops.test.sh \
     scripts/test-full.sh \
-    scripts/check-docker-image-composition.sh
+    scripts/check-docker-image-composition.sh \
+    scripts/run-acceptance.sh \
+    scripts/acceptance/reset-db.sh
 }
 
 check_no_tracked_secrets() {
@@ -146,9 +148,11 @@ run_stage "4. Prisma migrate deploy" npx prisma migrate deploy
 run_stage "5. TypeScript typecheck" npm run typecheck
 run_stage "6. ESLint" npm run lint
 run_stage "7. Vitest unit & integration" npm test
-run_stage "8. VPS ops tests" npm run test:vps
-run_stage "9. Production build" npm run build
-run_stage "10. Playwright E2E" npm run test:e2e
-run_stage "11. VPS shell syntax (bash -n)" check_vps_syntax
-run_stage "12. Tracked secrets scan" check_no_tracked_secrets
-run_stage "13. Docker image composition (static)" bash scripts/check-docker-image-composition.sh
+run_stage "8. Acceptance environment guard" npm run test:acceptance:env
+run_stage "9. Acceptance suite" npm run test:acceptance
+run_stage "10. VPS ops tests" npm run test:vps
+run_stage "11. Production build" npm run build
+run_stage "12. Playwright E2E" npm run test:e2e
+run_stage "13. VPS shell syntax (bash -n)" check_vps_syntax
+run_stage "14. Tracked secrets scan" check_no_tracked_secrets
+run_stage "15. Docker image composition (static)" bash scripts/check-docker-image-composition.sh

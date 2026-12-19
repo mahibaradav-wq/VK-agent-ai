@@ -17,6 +17,8 @@
     "test:e2e": "playwright test",
     "test:all": "vitest run && playwright test",
     "test:full": "bash scripts/test-full.sh",
+    "test:acceptance": "bash scripts/run-acceptance.sh",
+    "test:acceptance:env": "tsx scripts/acceptance/validate-env.ts",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate deploy",
     "db:migrate:dev": "prisma migrate dev",
