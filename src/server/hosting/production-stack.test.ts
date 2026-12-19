@@ -33,14 +33,18 @@ describe("production hosting stack", () => {
     expect(dockerfile).toContain("npx prisma generate && npm run build");
     expect(dockerfile).toContain("ffmpeg");
     expect(dockerfile).toContain("USER polka");
+    expect(dockerfile).toContain("test -x node_modules/.bin/tsx");
+    expect(compose).toContain('command: ["node_modules/.bin/tsx", "src/server/queue/worker.ts"]');
     expect(dockerfile).toContain('CMD ["npm", "start", "--", "--hostname", "0.0.0.0", "--port", "3000"]');
     expect(dockerfile).not.toContain("prisma migrate deploy && npm start");
-    expect(migrate).toContain("prisma migrate deploy");
+    expect(migrate).toContain("node_modules/.bin/prisma");
+    expect(migrate).toContain("migrate deploy");
     expect(migrate).toContain("BACKUP_VERIFIED");
     expect(pull).toContain("--apply");
     expect(pull).toContain("backup-vps.sh");
     expect(pull).toMatch(/HEALTHCHECK_ATTEMPTS:-40/);
     expect(upScript).toContain("_prisma_migrations");
+    expect(upScript).toContain('psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc "SELECT 1"');
     expect(upScript).toContain("vps-pull.sh");
     expect(worker).toContain("assertProductionCabinetGuards");
     expect(compose).toContain("stop_grace_period: 30s");
@@ -50,7 +54,20 @@ describe("production hosting stack", () => {
     expect(compose).toContain("no-new-privileges:true");
     expect(compose).toContain("POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required");
     expect(compose).toContain('profiles: ["redis"]');
+    expect(compose).toContain("REDIS_PASSWORD is required for the redis profile");
+    expect(compose).not.toContain("REDIS_PASSWORD:?REDIS_PASSWORD is required");
     expect(compose).not.toMatch(/"6379:6379"/);
+    const staging = read("docker-compose.staging.yml");
+    const stagingCaddy = read("deploy/Caddyfile.staging");
+    expect(staging).toContain("name: polka-staging");
+    expect(staging).toContain("127.0.0.1:8080:80");
+    expect(staging).toContain('POLKA_STAGING: "true"');
+    expect(staging).toContain('SOCIAL_PUBLISH_LIVE: "false"');
+    expect(staging).not.toMatch(/"5432:5432"/);
+    expect(staging).not.toContain("POLKA_REQUIRE_PROD_SECRETS");
+    expect(compose).not.toContain("POLKA_STAGING");
+    expect(stagingCaddy).toContain("reverse_proxy app:3000");
+    expect(stagingCaddy).not.toContain("{$SITE_DOMAIN}");
   });
 
   it("does not publish PostgreSQL and health JSON names no secrets", () => {
@@ -134,6 +151,7 @@ describe("production hosting stack", () => {
     expect(deployWorkflow).not.toContain("npm test");
     expect(deployWorkflow).not.toContain("docker compose");
     expect(deployWorkflow).not.toContain("up -d --build");
+    expect(commonScript).toContain("docker compose --progress quiet");
     expect(commonScript).toContain("vps_probe_assert_isolated_target");
     expect(commonScript).toContain("vps_probe_exec");
     expect(commonScript).toContain("vps_probe_migrate_deploy");

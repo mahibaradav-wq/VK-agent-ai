@@ -14,7 +14,7 @@ import { createPublishService } from "@/modules/publishing/publish-service";
 import { PUBLISH_QUEUE_NAME } from "@/server/queue/bullmq-queue";
 import { prisma } from "@/server/db/prisma";
 import { storage } from "@/server/storage";
-import { assertAuthSecret, assertProductionCabinetGuards } from "@/server/security/secrets";
+import { assertAuthSecret, assertProductionCabinetGuards, assertStagingGuards } from "@/server/security/secrets";
 
 const workerId = `${os.hostname()}:${process.pid}`;
 const redisUrl = process.env.REDIS_URL?.trim();
@@ -158,6 +158,10 @@ export function createWorkerLoop(options: {
 
 function assertWorkerBootGuards() {
   assertAuthSecret();
+  if (process.env.POLKA_STAGING === "true") {
+    assertStagingGuards();
+    return;
+  }
   if (process.env.POLKA_REQUIRE_PROD_SECRETS === "true" || process.env.NODE_ENV === "production") {
     assertProductionCabinetGuards();
   }

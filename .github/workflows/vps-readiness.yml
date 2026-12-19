@@ -55,7 +55,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ffmpeg postgresql-client
       - name: Shell syntax
-        run: bash -n scripts/lib/vps-common.sh scripts/backup-vps.sh scripts/backup-rotate.sh scripts/restore-vps.sh scripts/vps-up.sh scripts/vps-pull.sh scripts/vps-migrate.sh scripts/vps-rollback.sh scripts/tests/vps-ops.test.sh scripts/run-acceptance.sh scripts/acceptance/reset-db.sh scripts/check-docker-image-composition.sh
+        run: bash -n scripts/lib/vps-common.sh scripts/backup-vps.sh scripts/backup-rotate.sh scripts/restore-vps.sh scripts/vps-up.sh scripts/vps-pull.sh scripts/vps-migrate.sh scripts/vps-rollback.sh scripts/tests/vps-ops.test.sh scripts/run-acceptance.sh scripts/acceptance/reset-db.sh scripts/check-docker-image-composition.sh scripts/lib/staging-common.sh scripts/staging-init-env.sh scripts/staging-up.sh scripts/staging-down.sh scripts/staging-reset.sh scripts/staging-health.sh scripts/staging-update.sh scripts/staging-rollback.sh scripts/staging-verify.sh scripts/tests/staging-ops.test.sh
       - name: Refuse VPS SSH in this workflow
         run: |
           if grep -E 'uses:[[:space:]]*[[:alnum:]_.-]+/ssh-action' .github/workflows/*.yml; then
@@ -79,6 +79,11 @@ jobs:
         run: npm run build
       - name: Docker image composition
         run: bash scripts/check-docker-image-composition.sh
+      - name: Docker Compose config and image build
+        run: |
+          bash scripts/staging-init-env.sh
+          docker compose -p polka-staging -f docker-compose.staging.yml --env-file .env.staging config >/dev/null
+          docker build -t polka-social:ci --build-arg NEXT_PUBLIC_SITE_URL=http://127.0.0.1:8080 .
       - name: Playwright e2e
         run: npx playwright install --with-deps chromium && npx playwright test
       - name: Secret-shaped tracked files

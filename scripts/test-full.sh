@@ -123,7 +123,17 @@ check_vps_syntax() {
     scripts/test-full.sh \
     scripts/check-docker-image-composition.sh \
     scripts/run-acceptance.sh \
-    scripts/acceptance/reset-db.sh
+    scripts/acceptance/reset-db.sh \
+    scripts/lib/staging-common.sh \
+    scripts/staging-init-env.sh \
+    scripts/staging-up.sh \
+    scripts/staging-down.sh \
+    scripts/staging-reset.sh \
+    scripts/staging-health.sh \
+    scripts/staging-update.sh \
+    scripts/staging-rollback.sh \
+    scripts/staging-verify.sh \
+    scripts/tests/staging-ops.test.sh
 }
 
 check_no_tracked_secrets() {

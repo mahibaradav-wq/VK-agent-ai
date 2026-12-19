@@ -1,0 +1,15 @@
+# Isolated staging reverse proxy. HTTP only, loopback publish is done by Compose.
+# Production TLS stays in deploy/Caddyfile and is not used here.
+:80 {
+	encode gzip zstd
+	request_body {
+		max_size 40MB
+	}
+	reverse_proxy app:3000 {
+		header_up X-Real-IP {remote_host}
+		transport http {
+			read_timeout 120s
+			write_timeout 120s
+		}
+	}
+}

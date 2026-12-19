@@ -36,12 +36,14 @@ services:
     security_opt:
       - no-new-privileges:true
     environment:
-      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required for the redis profile}
+      # Empty default keeps `compose config/up` working without the redis profile.
+      # The redis service itself refuses to start unless a real password is set.
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
     command:
       [
         "sh",
         "-c",
-        "exec redis-server --appendonly yes --requirepass \"$$REDIS_PASSWORD\"",
+        "test -n \"$$REDIS_PASSWORD\" || { echo 'REDIS_PASSWORD is required for the redis profile' >&2; exit 1; }; exec redis-server --appendonly yes --requirepass \"$$REDIS_PASSWORD\"",
       ]
     volumes:
       - redis_data:/data
@@ -93,7 +95,7 @@ services:
           "fetch('http://127.0.0.1:3000/api/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
         ]
       interval: 10s
-      timeout: 5s
+      timeout: 10s
       retries: 12
       start_period: 90s
     networks:
@@ -123,7 +125,7 @@ services:
         condition: service_healthy
     volumes:
       - media_data:/app/data/media
-    command: ["npx", "tsx", "src/server/queue/worker.ts"]
+    command: ["node_modules/.bin/tsx", "src/server/queue/worker.ts"]
     user: "10001:10001"
     healthcheck:
       test:

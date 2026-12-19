@@ -44,7 +44,7 @@ jobs:
       - name: Install ffmpeg and PostgreSQL client
         run: sudo apt-get update && sudo apt-get install -y ffmpeg postgresql-client
       - name: Check VPS script syntax
-        run: bash -n scripts/lib/vps-common.sh scripts/backup-vps.sh scripts/backup-rotate.sh scripts/restore-vps.sh scripts/vps-up.sh scripts/vps-pull.sh scripts/vps-migrate.sh scripts/vps-rollback.sh scripts/tests/vps-ops.test.sh scripts/run-acceptance.sh scripts/acceptance/reset-db.sh scripts/check-docker-image-composition.sh
+        run: bash -n scripts/lib/vps-common.sh scripts/backup-vps.sh scripts/backup-rotate.sh scripts/restore-vps.sh scripts/vps-up.sh scripts/vps-pull.sh scripts/vps-migrate.sh scripts/vps-rollback.sh scripts/tests/vps-ops.test.sh scripts/run-acceptance.sh scripts/acceptance/reset-db.sh scripts/check-docker-image-composition.sh scripts/lib/staging-common.sh scripts/staging-init-env.sh scripts/staging-up.sh scripts/staging-down.sh scripts/staging-reset.sh scripts/staging-health.sh scripts/staging-update.sh scripts/staging-rollback.sh scripts/staging-verify.sh scripts/tests/staging-ops.test.sh
       - run: npm ci
       - run: npx prisma generate
       - run: npx prisma migrate deploy
