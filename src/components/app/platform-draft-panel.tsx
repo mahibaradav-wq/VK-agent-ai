@@ -25,6 +25,7 @@ import {
   type TikTokDraftBody,
 } from "@/modules/studio/body-json";
 import { studioPlatformMeta } from "@/modules/studio/platforms";
+import { latestStudioBanner } from "@/modules/studio/studio-banner";
 
 const idle: StudioFormState = { status: "idle", message: "" };
 
@@ -73,28 +74,13 @@ export function PlatformDraftPanel({
         : ["telegram"];
 
   const mediaUrls = draft.media.map((item) => `/api/media/${item.id}`);
-  const message =
-    saveState.message ||
-    scheduleState.message ||
-    restoreState.message ||
-    aiState.message;
+  const banner = latestStudioBanner([saveState, scheduleState, restoreState, aiState]);
 
   return (
     <Card id={`draft-${draft.id}`} className="flex flex-col gap-3">
       <DraftPanelHeader draft={draft} metaLabel={meta?.label ?? draft.platform} integrationHint={draft.integrationHint} />
-      {message ? (
-        <StatusBanner
-          tone={
-            saveState.status === "success" ||
-            scheduleState.status === "success" ||
-            restoreState.status === "success" ||
-            aiState.status === "success"
-              ? "success"
-              : "warning"
-          }
-        >
-          {message}
-        </StatusBanner>
+      {banner.message ? (
+        <StatusBanner tone={banner.status === "success" ? "success" : "warning"}>{banner.message}</StatusBanner>
       ) : null}
       <PlatformDraftMediaField
         workspaceId={workspaceId}

@@ -32,6 +32,38 @@ const blockedScheduleStatuses: PostStatus[] = [
   "requires_manual_check",
 ];
 
+function scopedDraftMediaIds(row: {
+  id: string;
+  workspaceId: string;
+  projectId: string;
+  media: Array<{
+    draftId: string;
+    mediaId: string;
+    media: { id: string; workspaceId: string; projectId: string } | null;
+  }>;
+}) {
+  const seen = new Set<string>();
+  const ids: string[] = [];
+  for (const link of row.media) {
+    const asset = link.media;
+    if (!asset) {
+      continue;
+    }
+    if (link.draftId !== row.id) {
+      continue;
+    }
+    if (asset.workspaceId !== row.workspaceId || asset.projectId !== row.projectId) {
+      continue;
+    }
+    if (seen.has(asset.id)) {
+      continue;
+    }
+    seen.add(asset.id);
+    ids.push(asset.id);
+  }
+  return ids;
+}
+
 function parseStatus(value: string | undefined): PostStatus | undefined {
   if (!value) {
     return undefined;
@@ -175,6 +207,7 @@ export function createCalendarService(db: PrismaClient) {
           project: true,
           versions: { where: { supersededAt: null }, take: 1, orderBy: { number: "desc" } },
           idea: true,
+          media: { include: { media: true }, orderBy: { sortOrder: "asc" } },
         },
         orderBy: { scheduledAt: "asc" },
       });
@@ -202,7 +235,7 @@ export function createCalendarService(db: PrismaClient) {
             projectName: row.project.name,
             projectColor: row.project.color,
             platforms: [row.platform],
-            mediaIds: [],
+            mediaIds: scopedDraftMediaIds(row),
             vkManual: false,
             vkManualCopy: "",
           };

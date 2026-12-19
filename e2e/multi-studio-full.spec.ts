@@ -50,6 +50,8 @@ test("multi-studio full path: edit, media, versions, calendar, queue", async ({ 
   await expect(versionSelect).toBeVisible({ timeout: 10_000 });
   await versionSelect.selectOption("1");
   await vk.getByRole("button", { name: "Восстановить" }).click();
+  await expect(vk.getByText("Восстановлена версия 1.")).toBeVisible({ timeout: 10_000 });
+  await expect(vk.getByText("Черновик сохранён.")).toHaveCount(0);
   await expect(vk.getByText(/Тип: wall_post · v\d+/)).toBeVisible({ timeout: 10_000 });
   await expect(vk.locator('select[name="versionNumber"] option:checked')).toContainText("restore:v1");
 
@@ -58,6 +60,8 @@ test("multi-studio full path: edit, media, versions, calendar, queue", async ({ 
   const localSlot = `${future.getFullYear()}-${pad(future.getMonth() + 1)}-${pad(future.getDate())}T11:30`;
   await vk.locator('input[name="localDateTime"]').fill(localSlot);
   await vk.getByRole("button", { name: "Запланировать" }).click();
+  await expect(vk.getByText("Материал запланирован.")).toBeVisible({ timeout: 10_000 });
+  await expect(vk.getByText("Восстановлена версия 1.")).toHaveCount(0);
   await page.reload();
   const vkScheduled = platformCard(page, "ВКонтакте");
   await expect(vkScheduled.getByText("scheduled", { exact: true })).toBeVisible({ timeout: 15_000 });
@@ -65,6 +69,7 @@ test("multi-studio full path: edit, media, versions, calendar, queue", async ({ 
   await page.goto(`/app/calendar?date=${localSlot.slice(0, 10)}`);
   await expect(page.getByText("Календарь").first()).toBeVisible({ timeout: 10_000 });
   const calendarEvent = page.locator("article").filter({ hasText: "слот" }).first();
+  await expect(calendarEvent.getByTestId("calendar-draft-media")).toBeVisible({ timeout: 15_000 });
   await expect(calendarEvent.getByRole("link", { name: "Мульти-студия" })).toBeVisible({ timeout: 15_000 });
   await calendarEvent.getByRole("link", { name: "Мульти-студия" }).click();
   await page.waitForURL(/\/app\/multi-studio\/[^/]+/, { timeout: 15_000 });

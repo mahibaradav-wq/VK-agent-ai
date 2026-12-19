@@ -12,11 +12,9 @@ import { createPlatformDraftPublishService } from "@/modules/studio/platform-dra
 import { prisma } from "@/server/db/prisma";
 import { storage } from "@/server/storage";
 import { localDateTimeToUtc, parseTimezone } from "@/modules/calendar/timezone";
+import { stampStudioState, type StudioBannerState } from "@/modules/studio/studio-banner";
 
-export type StudioFormState = {
-  status: "idle" | "invalid" | "success";
-  message: string;
-};
+export type StudioFormState = StudioBannerState;
 
 async function requireUserId() {
   const session = await auth();
@@ -43,7 +41,7 @@ export async function createMultiStudioIdea(_prev: StudioFormState, formData: Fo
     redirect(`/app/multi-studio/${idea.id}`);
   } catch (error) {
     if (error instanceof AccessError) {
-      return { status: "invalid", message: error.message };
+      return stampStudioState("invalid", error.message);
     }
     throw error;
   }
@@ -70,10 +68,10 @@ export async function savePlatformDraft(_prev: StudioFormState, formData: FormDa
       status: "in_editing",
     });
     revalidatePath(`/app/multi-studio/${ideaId}`);
-    return { status: "success", message: "Черновик сохранён." };
+    return stampStudioState("success", "Черновик сохранён.");
   } catch (error) {
     if (error instanceof AccessError) {
-      return { status: "invalid", message: error.message };
+      return stampStudioState("invalid", error.message);
     }
     throw error;
   }
@@ -88,10 +86,10 @@ export async function regeneratePlatformDraft(formData: FormData): Promise<Studi
     const ideaId = readField(formData, "ideaId");
     await createContentIdeaService(prisma).regenerateDraftFromIdea(userId, workspaceId, projectId, draftId);
     revalidatePath(`/app/multi-studio/${ideaId}`);
-    return { status: "success", message: "Материал пересобран по шаблону площадки (без платного AI)." };
+    return stampStudioState("success", "Материал пересобран по шаблону площадки (без платного AI).");
   } catch (error) {
     if (error instanceof AccessError) {
-      return { status: "invalid", message: error.message };
+      return stampStudioState("invalid", error.message);
     }
     throw error;
   }
@@ -106,7 +104,7 @@ export async function uploadPlatformDraftMedia(_prev: StudioFormState, formData:
     const ideaId = readField(formData, "ideaId");
     const file = formData.get("file");
     if (!(file instanceof File) || file.size === 0) {
-      return { status: "invalid", message: "Выберите файл." };
+      return stampStudioState("invalid", "Выберите файл.");
     }
     const media = createMediaService(prisma, storage);
     const asset = await media.upload(userId, workspaceId, projectId, {
@@ -119,15 +117,15 @@ export async function uploadPlatformDraftMedia(_prev: StudioFormState, formData:
     } catch (attachError) {
       await media.discardUnattached(userId, workspaceId, projectId, asset.id).catch(() => undefined);
       if (attachError instanceof AccessError) {
-        return { status: "invalid", message: attachError.message };
+        return stampStudioState("invalid", attachError.message);
       }
       throw attachError;
     }
     revalidatePath(`/app/multi-studio/${ideaId}`);
-    return { status: "success", message: "Файл прикреплён к черновику." };
+    return stampStudioState("success", "Файл прикреплён к черновику.");
   } catch (error) {
     if (error instanceof AccessError) {
-      return { status: "invalid", message: error.message };
+      return stampStudioState("invalid", error.message);
     }
     throw error;
   }
@@ -143,10 +141,10 @@ export async function detachPlatformDraftMedia(_prev: StudioFormState, formData:
     const mediaId = readField(formData, "mediaId");
     await createContentIdeaService(prisma).detachMedia(userId, workspaceId, projectId, draftId, mediaId);
     revalidatePath(`/app/multi-studio/${ideaId}`);
-    return { status: "success", message: "Медиа отвязано." };
+    return stampStudioState("success", "Медиа отвязано.");
   } catch (error) {
     if (error instanceof AccessError) {
-      return { status: "invalid", message: error.message };
+      return stampStudioState("invalid", error.message);
     }
     throw error;
   }
@@ -165,10 +163,10 @@ export async function schedulePlatformDraft(_prev: StudioFormState, formData: Fo
     await createContentIdeaService(prisma).scheduleDraft(userId, workspaceId, projectId, draftId, scheduledAt);
     revalidatePath(`/app/multi-studio/${ideaId}`);
     revalidatePath("/app/calendar");
-    return { status: "success", message: scheduledAt ? "Материал запланирован." : "Расписание снято." };
+    return stampStudioState("success", scheduledAt ? "Материал запланирован." : "Расписание снято.");
   } catch (error) {
     if (error instanceof AccessError) {
-      return { status: "invalid", message: error.message };
+      return stampStudioState("invalid", error.message);
     }
     throw error;
   }
@@ -183,14 +181,14 @@ export async function restorePlatformDraftVersion(_prev: StudioFormState, formDa
     const ideaId = readField(formData, "ideaId");
     const versionNumber = Number(readField(formData, "versionNumber"));
     if (!Number.isFinite(versionNumber)) {
-      return { status: "invalid", message: "Некорректный номер версии." };
+      return stampStudioState("invalid", "Некорректный номер версии.");
     }
     await createContentIdeaService(prisma).restoreVersion(userId, workspaceId, projectId, draftId, versionNumber);
     revalidatePath(`/app/multi-studio/${ideaId}`);
-    return { status: "success", message: `Восстановлена версия ${versionNumber}.` };
+    return stampStudioState("success", `Восстановлена версия ${versionNumber}.`);
   } catch (error) {
     if (error instanceof AccessError) {
-      return { status: "invalid", message: error.message };
+      return stampStudioState("invalid", error.message);
     }
     throw error;
   }
@@ -205,10 +203,10 @@ export async function generatePlatformDraftAi(_prev: StudioFormState, formData: 
     const ideaId = readField(formData, "ideaId");
     await createContentIdeaService(prisma).regenerateDraftFromIdea(userId, workspaceId, projectId, draftId);
     revalidatePath(`/app/multi-studio/${ideaId}`);
-    return { status: "success", message: "Контент пересобран (шаблон / mock AI, без платных вызовов)." };
+    return stampStudioState("success", "Контент пересобран (шаблон / mock AI, без платных вызовов).");
   } catch (error) {
     if (error instanceof AccessError) {
-      return { status: "invalid", message: error.message };
+      return stampStudioState("invalid", error.message);
     }
     throw error;
   }
@@ -226,10 +224,10 @@ export async function enqueuePlatformDraft(formData: FormData): Promise<StudioFo
     await publish.processJob(job.id);
     revalidatePath(`/app/multi-studio/${ideaId}`);
     revalidatePath("/app/calendar");
-    return { status: "success", message: "Материал поставлен в тестовую очередь площадки." };
+    return stampStudioState("success", "Материал поставлен в тестовую очередь площадки.");
   } catch (error) {
     if (error instanceof AccessError) {
-      return { status: "invalid", message: error.message };
+      return stampStudioState("invalid", error.message);
     }
     throw error;
   }

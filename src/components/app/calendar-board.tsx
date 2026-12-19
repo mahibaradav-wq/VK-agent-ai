@@ -78,6 +78,18 @@ function EventCard({
             </a>
           ))
         : null}
+      {event.kind === "platform_draft" && event.mediaIds.length > 0 ? (
+        <div className="mt-2 flex flex-wrap gap-1" data-testid="calendar-draft-media">
+          {event.mediaIds.map((id) => (
+            <img
+              key={id}
+              src={`/api/media/${id}`}
+              alt=""
+              className="h-10 w-10 rounded-lg object-cover ring-1 ring-ink/10"
+            />
+          ))}
+        </div>
+      ) : null}
       <Link
         href={
           event.kind === "platform_draft" && event.ideaId

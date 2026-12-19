@@ -9,6 +9,7 @@ import {
   uploadPlatformDraftMedia,
   type StudioFormState,
 } from "@/modules/studio/actions";
+import { latestStudioBanner } from "@/modules/studio/studio-banner";
 
 const idle: StudioFormState = { status: "idle", message: "" };
 
@@ -29,8 +30,9 @@ export function PlatformDraftMediaField({
 }) {
   const [uploadState, uploadAction, uploadPending] = useActionState(uploadPlatformDraftMedia, idle);
   const [detachState, detachAction, detachPending] = useActionState(detachPlatformDraftMedia, idle);
-  const message = uploadState.message || detachState.message;
-  const tone = uploadState.status === "success" || detachState.status === "success" ? "success" : "warning";
+  const banner = latestStudioBanner([uploadState, detachState]);
+  const message = banner.message;
+  const tone = banner.status === "success" ? "success" : "warning";
 
   if (!canEdit) {
     return (
