@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useState } from "react";
+import { useActionState, useEffect, useState } from "react";
 
 import { InstagramDraftFields } from "@/components/app/instagram-draft-fields";
 import type { PlatformDraftView } from "@/components/app/multi-platform-studio-hub";
@@ -55,6 +55,14 @@ export function PlatformDraftPanel({
   const [scheduleLocal, setScheduleLocal] = useState(draft.scheduledAtLocal);
   const meta = studioPlatformMeta(draft.platform);
   const parsedBody = parseBodyJson(bodyJson, draft.platform);
+
+  useEffect(() => {
+    setTitle(draft.title);
+    setSubtitle(draft.subtitle);
+    setBody(draft.body);
+    setBodyJson(draft.bodyJson);
+    setScheduleLocal(draft.scheduledAtLocal);
+  }, [draft.id, draft.versionNumber, draft.title, draft.subtitle, draft.body, draft.bodyJson, draft.scheduledAtLocal]);
 
   async function onEnqueue() {
     const form = new FormData();

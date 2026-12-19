@@ -33,10 +33,11 @@ npx vitest run \
   src/modules/acceptance/p28-user-flow.test.ts \
   src/modules/acceptance/p28-platform-acceptance.test.ts \
   src/modules/acceptance/p28-ai-acceptance.test.ts \
-  src/modules/acceptance/p28-security-acceptance.test.ts
+  src/modules/acceptance/p28-security-acceptance.test.ts \
+  src/modules/acceptance/p29-runtime-reliability.test.ts
 
 if [[ "${ACCEPTANCE_E2E:-}" == "1" ]]; then
-  npx playwright test e2e/p28-acceptance.spec.ts
+  npx playwright test e2e/p28-acceptance.spec.ts e2e/p29-operational-acceptance.spec.ts e2e/p29-security-acceptance.spec.ts
 fi
 
 echo "ACCEPTANCE SUITE: PASS"

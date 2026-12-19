@@ -292,6 +292,19 @@ async function removeSpoolEntry(dir: string, settlementId: string): Promise<void
   }
 }
 
+function isPrismaForeignKeyError(error: unknown): boolean {
+  return Boolean(error && typeof error === "object" && "code" in error && (error as { code?: string }).code === "P2003");
+}
+
+async function quarantineOrphanedSpoolEntry(dir: string, settlementId: string): Promise<void> {
+  const orphanDir = path.join(dir, "orphaned");
+  await mkdir(orphanDir, { recursive: true, mode: SPOOL_DIR_MODE });
+  await chmod(orphanDir, SPOOL_DIR_MODE);
+  await rename(spoolFilePath(dir, settlementId), path.join(orphanDir, `${settlementId}.json`));
+  await fsyncDirectory(orphanDir);
+  await fsyncDirectory(dir);
+}
+
 function isValidSpoolEntry(value: unknown): value is SpoolEntry {
   if (!value || typeof value !== "object") {
     return false;
@@ -547,6 +560,30 @@ export async function recoverPendingOverageSettlements(
         summary.deduplicated += 1;
       }
     } catch (error) {
+      if (isPrismaForeignKeyError(error)) {
+        const workspace = await db.workspace.findUnique({
+          where: { id: parsed.workspaceId },
+          select: { id: true },
+        });
+        if (!workspace) {
+          try {
+            await quarantineOrphanedSpoolEntry(spoolDir, parsed.settlementId);
+            summary.skipped += 1;
+            console.error(
+              "[ai-settlement] orphaned spool quarantined; workspace no longer exists",
+              parsed.settlementId,
+              parsed.workspaceId,
+            );
+            continue;
+          } catch (quarantineError) {
+            console.error(
+              "[ai-settlement] failed to quarantine orphaned spool",
+              parsed.settlementId,
+              sanitizeDiagnosticError(quarantineError),
+            );
+          }
+        }
+      }
       summary.failed += 1;
       const updated: SpoolEntry = {
         ...parsed,
