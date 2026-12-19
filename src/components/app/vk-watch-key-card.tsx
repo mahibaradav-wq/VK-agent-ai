@@ -11,10 +11,12 @@ const idle: WatchFormState = { status: "idle", message: "" };
 
 export function VkWatchKeyCard({
   workspaceId,
+  projectId,
   canConnect,
   credential,
 }: {
   workspaceId: string;
+  projectId?: string;
   canConnect: boolean;
   credential: { connected: boolean; status: string; lastError: string | null };
 }) {
@@ -38,10 +40,14 @@ export function VkWatchKeyCard({
           {message}
         </StatusBanner>
       ) : null}
-      {canConnect ? (
+      {!projectId ? (
+        <StatusBanner tone="warning">Выберите активный проект, чтобы сохранить ключ чтения стен.</StatusBanner>
+      ) : null}
+      {canConnect && projectId ? (
         <>
           <form action={tokenAction} className="grid gap-3">
             <input type="hidden" name="workspaceId" value={workspaceId} />
+            <input type="hidden" name="projectId" value={projectId} />
             <label className="grid gap-2 text-sm font-medium text-ink">
               Ключ чтения VK API
               <input
@@ -57,6 +63,7 @@ export function VkWatchKeyCard({
           {credential.connected ? (
             <form action={disconnectAction}>
               <input type="hidden" name="workspaceId" value={workspaceId} />
+              <input type="hidden" name="projectId" value={projectId} />
               <Button type="submit" variant="secondary" disabled={disconnectPending}>
                 Отключить ключ
               </Button>

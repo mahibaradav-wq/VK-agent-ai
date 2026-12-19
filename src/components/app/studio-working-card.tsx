@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useEffect, useState } from "react";
+import { useActionState, useEffect, useRef, useState } from "react";
 
 import { PostPreview } from "@/components/app/post-preview";
 import { Button } from "@/components/ui/button";
@@ -9,7 +9,7 @@ import { StatusBanner } from "@/components/ui/status-banner";
 import { reviseStudioCard, type AiFormState } from "@/modules/ai/actions";
 import { reschedulePost, type CalendarFormState } from "@/modules/calendar/actions";
 import { discardStudioCard, savePostDraft, type PostFormState } from "@/modules/posts/actions";
-import { previewPlatforms, type PreviewPlatformId } from "@/modules/posts/platforms";
+import { previewPlatforms } from "@/modules/posts/platforms";
 import { VkManualFallback } from "@/components/app/vk-manual-fallback";
 import { publishNowPost, type PublishFormState } from "@/modules/publishing/actions";
 import { isVkManualPhoto } from "@/modules/social/vk-manual";
@@ -34,7 +34,9 @@ export type StudioCardView = {
   vkManualCopy?: string;
 };
 
-function copiesFromCard(card: StudioCardView): Record<PreviewPlatformId, PlatformCopy> {
+type LiveStudioCopyMap = Record<"telegram" | "vk", PlatformCopy>;
+
+function copiesFromCard(card: StudioCardView): LiveStudioCopyMap {
   const fallback = { title: card.title, body: card.body };
   return {
     telegram: card.variants?.telegram ?? fallback,
@@ -67,6 +69,7 @@ export function StudioWorkingCard({
   const [publishState, publishAction, publishPending] = useActionState(publishNowPost, publishIdle);
   const [draftState, draftAction, draftPending] = useActionState(savePostDraft, draftIdle);
   const [reviseState, reviseAction, revisePending] = useActionState(reviseStudioCard, reviseIdle);
+  const reviseSubmitGuard = useRef(false);
   const [copies, setCopies] = useState(() => copiesFromCard(card));
   const [platforms, setPlatforms] = useState(card.platforms.length ? card.platforms : ["telegram", "vk"]);
 
@@ -86,7 +89,9 @@ export function StudioWorkingCard({
       : "success";
   const inFlight = card.status === "queued" || card.status === "publishing";
   const locked = inFlight || !canEdit;
-  const primary = copies[(platforms[0] as PreviewPlatformId) || "telegram"] ?? copies.telegram;
+  const primaryPlatform: keyof LiveStudioCopyMap =
+    platforms.find((id): id is keyof LiveStudioCopyMap => id === "telegram" || id === "vk") ?? "telegram";
+  const primary = copies[primaryPlatform];
 
   function togglePlatform(id: string) {
     setPlatforms((current) => {
@@ -97,7 +102,7 @@ export function StudioWorkingCard({
     });
   }
 
-  function setCopy(platform: PreviewPlatformId, field: keyof PlatformCopy, value: string) {
+  function setCopy(platform: keyof LiveStudioCopyMap, field: keyof PlatformCopy, value: string) {
     setCopies((current) => ({
       ...current,
       [platform]: { ...current[platform], [field]: value },
@@ -124,6 +129,12 @@ export function StudioWorkingCard({
       </>
     );
   }
+
+  useEffect(() => {
+    if (!revisePending) {
+      reviseSubmitGuard.current = false;
+    }
+  }, [revisePending]);
 
   return (
     <Card className="grid gap-4">
@@ -180,8 +191,8 @@ export function StudioWorkingCard({
                   <input
                     required
                     disabled={locked}
-                    value={copies[item.id].title}
-                    onChange={(event) => setCopy(item.id, "title", event.target.value)}
+                    value={copies[item.id as keyof LiveStudioCopyMap].title}
+                    onChange={(event) => setCopy(item.id as keyof LiveStudioCopyMap, "title", event.target.value)}
                     className="min-h-11 rounded-2xl border border-ink/10 bg-white px-4 py-3 text-base font-normal"
                   />
                 </label>
@@ -189,8 +200,8 @@ export function StudioWorkingCard({
                   Текст
                   <textarea
                     disabled={locked}
-                    value={copies[item.id].body}
-                    onChange={(event) => setCopy(item.id, "body", event.target.value)}
+                    value={copies[item.id as keyof LiveStudioCopyMap].body}
+                    onChange={(event) => setCopy(item.id as keyof LiveStudioCopyMap, "body", event.target.value)}
                     className="min-h-40 rounded-2xl border border-ink/10 bg-white px-4 py-3 text-base font-normal"
                   />
                 </label>
@@ -215,7 +226,17 @@ export function StudioWorkingCard({
       ) : null}
 
       {canEdit && !inFlight ? (
-        <form action={reviseAction} className="grid gap-3 rounded-2xl bg-sand-50 p-4 ring-1 ring-ink/10">
+        <form
+          action={reviseAction}
+          className="grid gap-3 rounded-2xl bg-sand-50 p-4 ring-1 ring-ink/10"
+          onSubmit={(event) => {
+            if (reviseSubmitGuard.current) {
+              event.preventDefault();
+              return;
+            }
+            reviseSubmitGuard.current = true;
+          }}
+        >
           {draftFields()}
           <label className="grid gap-2 text-sm font-medium text-ink">
             Комментарий к правке

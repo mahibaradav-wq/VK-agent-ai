@@ -1,6 +1,12 @@
 import { afterEach, describe, expect, it } from "vitest";
 
-import { consumeRateLimit, resetRateLimits, trustedClientAddress } from "@/server/security/rate-limit";
+import {
+  AUTH_RATE_LIMITS,
+  consumeRateLimit,
+  registerRateLimit,
+  resetRateLimits,
+  trustedClientAddress,
+} from "@/server/security/rate-limit";
 
 describe("auth rate limit", () => {
   afterEach(() => {
@@ -24,5 +30,11 @@ describe("auth rate limit", () => {
     expect(consumeRateLimit("login:window", 1, 1_000, 5_000).ok).toBe(true);
     expect(consumeRateLimit("login:window", 1, 1_000, 5_500).ok).toBe(false);
     expect(consumeRateLimit("login:window", 1, 1_000, 6_001).ok).toBe(true);
+  });
+
+  it("keeps the production register cap and raises it only for the local mailbox stand", () => {
+    expect(registerRateLimit({}).limit).toBe(AUTH_RATE_LIMITS.register.limit);
+    expect(registerRateLimit({ AUTH_DEV_MAILBOX: "false" }).limit).toBe(20);
+    expect(registerRateLimit({ AUTH_DEV_MAILBOX: "true" }).limit).toBe(80);
   });
 });

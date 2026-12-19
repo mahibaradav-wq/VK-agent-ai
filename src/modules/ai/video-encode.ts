@@ -9,6 +9,25 @@ import type { VisualAspect } from "@/modules/ai/visual";
 
 const ENCODE_TIMEOUT_MS = 60_000;
 
+export type VideoEncodingErrorReason =
+  | "FFMPEG_MISSING"
+  | "ENCODE_TIMEOUT"
+  | "FFMPEG_FAILED"
+  | "INVALID_MP4";
+
+export class VideoEncodingError extends Error {
+  constructor(public readonly reason: VideoEncodingErrorReason, cause?: unknown) {
+    const messages: Record<VideoEncodingErrorReason, string> = {
+      FFMPEG_MISSING: "Сервис видеокодирования недоступен.",
+      ENCODE_TIMEOUT: "Кодирование ролика превысило допустимое время.",
+      FFMPEG_FAILED: "FFmpeg завершил работу с ошибкой.",
+      INVALID_MP4: "Сформирован некорректный или пустой MP4.",
+    };
+    super(messages[reason], cause === undefined ? undefined : { cause });
+    this.name = "VideoEncodingError";
+  }
+}
+
 export function videoPixels(aspect: VisualAspect) {
   return aspect === "16:9" ? { width: 1280, height: 720 } : { width: 720, height: 1280 };
 }
@@ -17,24 +36,81 @@ function ffmpegBin() {
   return process.env.FFMPEG_PATH?.trim() || "ffmpeg";
 }
 
-function runFfmpeg(args: string[]) {
+export function runFfmpeg(args: string[]) {
   return new Promise<void>((resolve, reject) => {
-    const child = spawn(ffmpegBin(), args, { stdio: ["ignore", "pipe", "pipe"] });
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn(ffmpegBin(), args, { stdio: ["ignore", "ignore", "ignore"] });
+    } catch (error) {
+      const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
+      reject(
+        code === "ENOENT"
+          ? new VideoEncodingError("FFMPEG_MISSING", error)
+          : new VideoEncodingError("FFMPEG_FAILED", error),
+      );
+      return;
+    }
+
+    let settled = false;
+    let escalationTimer: ReturnType<typeof setTimeout> | undefined;
     const timer = setTimeout(() => {
-      child.kill("SIGKILL");
-      reject(new AccessError(400, "Сборка ролика заняла слишком долго."));
-    }, ENCODE_TIMEOUT_MS);
-    child.on("error", () => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timer);
-      reject(new AccessError(400, "На сервере нет ffmpeg, ролик собрать нельзя."));
+
+      let killSucceeded = false;
+      try {
+        killSucceeded = child.kill("SIGKILL") === true;
+      } catch {
+        killSucceeded = false;
+      }
+      if (!killSucceeded) {
+        try {
+          killSucceeded = child.kill("SIGTERM") === true;
+        } catch {
+          killSucceeded = false;
+        }
+      }
+
+      escalationTimer = setTimeout(() => {
+        try {
+          child.kill("SIGKILL");
+        } catch {
+          // Процесс уже завершён или недоступен для сигнализации.
+        }
+      }, 250);
+
+      reject(
+        new VideoEncodingError(
+          "ENCODE_TIMEOUT",
+          killSucceeded ? undefined : new Error("FFmpeg process could not be terminated"),
+        ),
+      );
+    }, ENCODE_TIMEOUT_MS);
+
+    child.once("error", (error) => {
+      if (escalationTimer) clearTimeout(escalationTimer);
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      const code = typeof error === "object" && error && "code" in error ? error.code : undefined;
+      reject(
+        code === "ENOENT"
+          ? new VideoEncodingError("FFMPEG_MISSING", error)
+          : new VideoEncodingError("FFMPEG_FAILED", error),
+      );
     });
-    child.on("close", (code) => {
+
+    child.once("close", (code) => {
+      if (escalationTimer) clearTimeout(escalationTimer);
+      if (settled) return;
+      settled = true;
       clearTimeout(timer);
       if (code === 0) {
         resolve();
-        return;
+      } else {
+        reject(new VideoEncodingError("FFMPEG_FAILED"));
       }
-      reject(new AccessError(400, "ffmpeg не собрал MP4 из кадров ChatGPT."));
     });
   });
 }
@@ -66,6 +142,9 @@ export async function encodeSlideshowMp4(input: {
   const dir = await mkdtemp(join(tmpdir(), "polka-video-"));
   const output = join(dir, "clip.mp4");
   const listPath = join(dir, "list.txt");
+  let hasPrimaryError = false;
+  let primaryError: unknown;
+  let result: Uint8Array | undefined;
   try {
     const lines: string[] = [];
     let lastFile = "";
@@ -97,12 +176,35 @@ export async function encodeSlideshowMp4(input: {
       "-an",
       output,
     ]);
-    const bytes = await readFile(output);
-    if (bytes.byteLength < 32) {
-      throw new AccessError(400, "ffmpeg вернул пустой MP4.");
+    let bytes: Uint8Array;
+    try {
+      bytes = await readFile(output);
+    } catch (error) {
+      const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
+      if (code === "ENOENT") {
+        throw new VideoEncodingError("INVALID_MP4", error);
+      }
+      throw error;
     }
-    return new Uint8Array(bytes);
-  } finally {
-    await rm(dir, { recursive: true, force: true });
+    if (bytes.byteLength < 32 || detectMediaType(bytes) !== "video/mp4") {
+      throw new VideoEncodingError("INVALID_MP4");
+    }
+    result = new Uint8Array(bytes);
+  } catch (error) {
+    hasPrimaryError = true;
+    primaryError = error;
   }
+
+  try {
+    await rm(dir, { recursive: true, force: true });
+  } catch (cleanupError) {
+    if (!hasPrimaryError) {
+      throw cleanupError;
+    }
+  }
+
+  if (hasPrimaryError) {
+    throw primaryError;
+  }
+  return result as Uint8Array;
 }

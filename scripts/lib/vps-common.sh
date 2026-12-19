@@ -544,7 +544,17 @@ vps_validate_production_env_file() {
 }
 
 vps_compose() {
-  docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" "$@"
+  # Progress lines must not land on stdout: backup/restore pipe tar and pg_dump through compose.
+  # Host AUTH_URL must not override the env file during Compose interpolation.
+  local auth_url site_url
+  auth_url="$(vps_env_get "$ENV_FILE" AUTH_URL)"
+  site_url="$(vps_env_get "$ENV_FILE" NEXT_PUBLIC_SITE_URL)"
+  if [[ -n "$auth_url" ]]; then
+    AUTH_URL="$auth_url" NEXT_PUBLIC_SITE_URL="${site_url:-$NEXT_PUBLIC_SITE_URL}" \
+      docker compose --progress quiet -f "$COMPOSE_FILE" --env-file "$ENV_FILE" "$@"
+  else
+    docker compose --progress quiet -f "$COMPOSE_FILE" --env-file "$ENV_FILE" "$@"
+  fi
 }
 
 vps_postgres_running() {
@@ -705,7 +715,7 @@ vps_extract_media() {
     return
   fi
   vps_compose run --rm --no-deps -T --entrypoint sh app -lc '
-    set -euo pipefail
+    set -eu
     test -d /app/data/media
     staging=$(mktemp -d /app/data/media/.restore-staging.XXXXXX)
     tar -xzf - -C "$staging"

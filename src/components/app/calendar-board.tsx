@@ -9,8 +9,11 @@ import type { CalendarView } from "@/modules/calendar/timezone";
 import { startOfWeek } from "@/modules/calendar/timezone";
 
 export type CalendarEvent = {
+  kind: "post" | "platform_draft";
   id: string;
   postId: string;
+  draftId?: string;
+  ideaId?: string;
   workspaceId: string;
   localInput: string;
   viewDay: string;
@@ -34,6 +37,9 @@ function statusLabel(status: string) {
   }
   if (status === "published") {
     return "вышло";
+  }
+  if (status === "requires_manual_publishing") {
+    return "ручная публикация";
   }
   if (status === "scheduled") {
     return "слот";
@@ -75,16 +81,37 @@ function EventCard({
             </a>
           ))
         : null}
-      <Link href={`/app/posts/${event.postId}`} className="mt-1 inline-block text-xs font-semibold text-brand-dark">
-        Редактор
+      {event.kind === "platform_draft" && event.mediaIds.length > 0 ? (
+        <div className="mt-2 flex flex-wrap gap-1" data-testid="calendar-draft-media">
+          {event.mediaIds.map((id) => (
+            <img
+              key={id}
+              src={`/api/media/${id}`}
+              alt=""
+              className="h-10 w-10 rounded-lg object-cover ring-1 ring-ink/10"
+            />
+          ))}
+        </div>
+      ) : null}
+      <Link
+        href={
+          event.kind === "platform_draft" && event.ideaId
+            ? `/app/multi-studio/${event.ideaId}#draft-${event.draftId ?? ""}`
+            : `/app/posts/${event.postId}`
+        }
+        className="mt-1 inline-block text-xs font-semibold text-brand-dark"
+      >
+        {event.kind === "platform_draft" ? "Мульти-студия" : "Редактор"}
       </Link>
-      <CalendarEventForm
-        workspaceId={workspaceId}
-        postId={event.postId}
-        localDateTime={event.localInput}
-        timezone={event.timezone}
-        canEdit={canEdit && event.status !== "requires_manual_check" && event.status !== "published"}
-      />
+      {event.kind === "post" ? (
+        <CalendarEventForm
+          workspaceId={workspaceId}
+          postId={event.postId}
+          localDateTime={event.localInput}
+          timezone={event.timezone}
+          canEdit={canEdit && event.status !== "requires_manual_check" && event.status !== "published"}
+        />
+      ) : null}
     </article>
   );
 }

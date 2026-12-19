@@ -176,15 +176,17 @@ describe("post editor and media library", () => {
     const ownerA = await registerOwner("media-a");
     const ownerB = await registerOwner("media-b");
     const media = createMediaService(prisma, createLocalStorage(storageDir));
-    const asset = await media.upload(ownerA.userId, ownerA.workspaceId, {
+    const asset = await media.upload(ownerA.userId, ownerA.workspaceId, ownerA.projectId, {
       filename: "cover.png",
       declaredType: "image/png",
       bytes: png,
     });
 
     const postB = await posts.create(ownerB.userId, ownerB.workspaceId, ownerB.projectId);
-    await expectAccess(media.get(ownerB.userId, ownerB.workspaceId, asset.id), 403, /другому рабочему пространству/);
-    await expectAccess(media.get(ownerB.userId, ownerA.workspaceId, asset.id), 404, /не найдено/);
+    await expectAccess(media.get(ownerB.userId, ownerB.workspaceId, ownerB.projectId, asset.id), 403, /другому рабочему пространству/);
+    await expectAccess(media.get(ownerB.userId, ownerA.workspaceId, ownerA.projectId, asset.id), 404, /не найдено/);
+    const projectB = await projects.create(ownerA.userId, ownerA.workspaceId, { name: "Второй проект" });
+    await expectAccess(media.get(ownerA.userId, ownerA.workspaceId, projectB.id, asset.id), 403, /другому проекту/);
     await expectAccess(
       posts.saveDraft(ownerB.userId, ownerB.workspaceId, postB.id, {
         title: "Чужой файл",
@@ -206,7 +208,7 @@ describe("post editor and media library", () => {
     const owner = await registerOwner("s3-missing");
     const media = createMediaService(prisma, createUnconfiguredStorage("S3"));
     await expectAccess(
-      media.upload(owner.userId, owner.workspaceId, {
+      media.upload(owner.userId, owner.workspaceId, owner.projectId, {
         filename: "cover.png",
         declaredType: "image/png",
         bytes: png,
@@ -214,5 +216,19 @@ describe("post editor and media library", () => {
       400,
       /требуется настройка интеграции/,
     );
+  });
+
+  it("does not clear scheduled or queued cards during Studio cleanup", async () => {
+    const owner = await registerOwner("studio-race-safe");
+    const scheduled = await posts.create(owner.userId, owner.workspaceId, owner.projectId, "Scheduled race");
+    await prisma.post.update({ where: { id: scheduled.id }, data: { status: "scheduled" } });
+
+    const queued = await posts.create(owner.userId, owner.workspaceId, owner.projectId, "Queued race");
+    await prisma.post.update({ where: { id: queued.id }, data: { status: "queued" } });
+
+    const cleared = await posts.clearUnscheduledStudioCards(owner.userId, owner.workspaceId, owner.projectId);
+    expect(cleared).toBe(0);
+    expect((await prisma.post.findUniqueOrThrow({ where: { id: scheduled.id } })).status).toBe("scheduled");
+    expect((await prisma.post.findUniqueOrThrow({ where: { id: queued.id } })).status).toBe("queued");
   });
 });

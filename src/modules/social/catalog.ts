@@ -18,4 +18,28 @@ export const socialPlatformCatalog = [
     passwordAllowed: false,
     docsUrl: "https://dev.vk.com/en/api/access-token/getting-started",
   },
+  {
+    id: "zen",
+    label: "Яндекс Дзен",
+    first: false,
+    officialAuth: "В кабинете POLKA — только подготовка и экспорт. Официальный API Дзена для сторонних редакторов ограничен.",
+    passwordAllowed: false,
+    docsUrl: "https://yandex.ru/dev/zen/",
+  },
+  {
+    id: "tiktok",
+    label: "TikTok",
+    first: false,
+    officialAuth: "Content Posting API и Direct Post — после регистрации приложения и scope video.publish.",
+    passwordAllowed: false,
+    docsUrl: "https://developers.tiktok.com/doc/content-posting-api-get-started",
+  },
+  {
+    id: "instagram",
+    label: "Instagram",
+    first: false,
+    officialAuth: "Instagram Graph API через Meta — профессиональный аккаунт, OAuth, instagram_content_publish.",
+    passwordAllowed: false,
+    docsUrl: "https://developers.facebook.com/docs/instagram-platform",
+  },
 ] as const;

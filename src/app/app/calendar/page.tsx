@@ -21,6 +21,7 @@ import {
   TIMEZONE_COOKIE,
   toUtcRange,
 } from "@/modules/calendar/timezone";
+import { isStudioPlatform, studioPlatforms } from "@/modules/studio/platforms";
 import { prisma } from "@/server/db/prisma";
 
 export const metadata = createPageMetadata({
@@ -67,6 +68,8 @@ export default async function CalendarPage({
   const view = parseCalendarView(readParam(params.view) || "month");
   const anchor = parseAnchorDate(readParam(params.date), timezone);
   const range = toUtcRange(view, anchor);
+  const requestedPlatform = readParam(params.platform);
+  const platform = isStudioPlatform(requestedPlatform) ? requestedPlatform : "";
   const { activeMembership, activeProject } = await getAppContext(session.user.id);
 
   if (!activeMembership) {
@@ -80,13 +83,14 @@ export default async function CalendarPage({
         to: range.to,
         projectId: selectedProjectId,
         timezone,
+        platform: platform || undefined,
       })
     : [];
 
   const canEdit = hasPermission(activeMembership.role, "post.update");
   const prev = (view === "day" ? anchor.minus({ days: 1 }) : view === "week" || view === "list" ? anchor.minus({ weeks: 1 }) : anchor.minus({ months: 1 })).toISODate() ?? "";
   const next = (view === "day" ? anchor.plus({ days: 1 }) : view === "week" || view === "list" ? anchor.plus({ weeks: 1 }) : anchor.plus({ months: 1 })).toISODate() ?? "";
-  const currentQuery = { view, date: anchor.toISODate() ?? "" };
+  const currentQuery = { view, date: anchor.toISODate() ?? "", platform: platform || undefined };
 
   return (
     <>
@@ -105,6 +109,23 @@ export default async function CalendarPage({
                 className={`rounded-full px-4 py-2 text-sm font-semibold ${view === item ? "bg-ink text-white" : "bg-white ring-1 ring-ink/10"}`}
               >
                 {viewLabels[item]}
+              </Link>
+            ))}
+          </div>
+          <div className="flex flex-wrap gap-2" data-testid="calendar-platform-filter">
+            <Link
+              href={hrefWith({ ...currentQuery, platform: undefined })}
+              className={`rounded-full px-4 py-2 text-sm font-semibold ${platform ? "bg-white ring-1 ring-ink/10" : "bg-ink text-white"}`}
+            >
+              Все площадки
+            </Link>
+            {studioPlatforms.map((item) => (
+              <Link
+                key={item.id}
+                href={hrefWith({ ...currentQuery, platform: item.id })}
+                className={`rounded-full px-4 py-2 text-sm font-semibold ${platform === item.id ? "bg-ink text-white" : "bg-white ring-1 ring-ink/10"}`}
+              >
+                {item.label}
               </Link>
             ))}
           </div>

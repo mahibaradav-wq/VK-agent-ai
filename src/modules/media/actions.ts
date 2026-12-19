@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 
 import { auth } from "@/auth";
 import { AccessError } from "@/modules/access/permissions";
+import { getAppContext } from "@/modules/access/app-context";
 import { createMediaService } from "@/modules/media/media-service";
 import { prisma } from "@/server/db/prisma";
 import { storage } from "@/server/storage";
@@ -33,7 +34,20 @@ export async function uploadMedia(_prev: MediaFormState, formData: FormData): Pr
       return { status: "invalid", message: "Выберите файл изображения." };
     }
 
-    await createMediaService(prisma, storage).upload(await requireUserId(), readField(formData, "workspaceId"), {
+    const userId = await requireUserId();
+    const workspaceId = readField(formData, "workspaceId");
+    const { activeMembership, activeProject } = await getAppContext(userId);
+    if (!activeMembership || activeMembership.workspaceId !== workspaceId) {
+      throw new AccessError(403, "Нет доступа к этому рабочему пространству.");
+    }
+    if (!activeProject) {
+      return { status: "invalid", message: "Сначала выберите активный проект." };
+    }
+    const formProjectId = readField(formData, "projectId");
+    if (formProjectId && formProjectId !== activeProject.id) {
+      throw new AccessError(403, "Выбранный проект не совпадает с активным.");
+    }
+    await createMediaService(prisma, storage).upload(userId, workspaceId, activeProject.id, {
       filename: file.name,
       declaredType: file.type,
       bytes: new Uint8Array(await file.arrayBuffer()),

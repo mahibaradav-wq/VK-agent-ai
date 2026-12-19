@@ -300,14 +300,12 @@ describe("publishing queue", () => {
     expect(telegram.calls).toBe(1);
   });
 
-  it("lets an Owner republish from Studio after a requires_manual_check result", async () => {
-    const owner = await registerOwner("pub-now-retry");
+  it("blocks a second publishNow after an unknown VK outcome instead of blind-resending", async () => {
+    const owner = await registerOwner("pub-now-blocked");
     const post = await draftWithTargets(owner, ["vk"], "Повтор");
-    const vk = scripted("vk", (n) =>
-      n === 1
-        ? { kind: "unknown", code: "network_unknown", message: "Сеть до загрузчика документов VK недоступна." }
-        : { kind: "success", externalId: "77" },
-    );
+    const vk = scripted("vk", [
+      { kind: "unknown", code: "network_unknown", message: "Сеть до загрузчика документов VK недоступна." },
+    ]);
     const publishing = createPublishService(prisma, {
       queue: createInlineQueue(),
       adapters: createAdapterRegistry([vk]),
@@ -317,10 +315,39 @@ describe("publishing queue", () => {
       "requires_manual_check",
     );
 
-    const retried = await publishing.publishNow(owner.userId, owner.workspaceId, post.id);
-    expect(vk.calls).toBe(2);
-    expect(retried.status).toBe("completed");
-    expect((await prisma.post.findUniqueOrThrow({ where: { id: post.id } })).status).toBe("published");
+    await expectAccess(
+      publishing.publishNow(owner.userId, owner.workspaceId, post.id),
+      409,
+      /заблокирован/,
+    );
+    expect(vk.calls).toBe(1);
+    expect((await prisma.postTarget.findFirstOrThrow({ where: { postId: post.id } })).status).toBe(
+      "requires_manual_check",
+    );
+  });
+
+  it("does not adapter-publish unknown targets when a pending job is processed again", async () => {
+    const owner = await registerOwner("pub-queue-replay");
+    const post = await draftWithTargets(owner, ["telegram"], "Повтор очереди");
+    await approveCurrent(owner, post.id);
+    const telegram = scripted("telegram", [{ kind: "unknown", code: "timeout", message: "Ответ потерян" }]);
+    const publishing = createPublishService(prisma, {
+      queue: createInlineQueue(),
+      adapters: createAdapterRegistry([telegram]),
+    });
+    const job = await publishing.enqueue(owner.userId, owner.workspaceId, post.id);
+    await publishing.processJob(job.id, "worker-1");
+    expect(telegram.calls).toBe(1);
+    expect((await prisma.postTarget.findFirstOrThrow({ where: { postId: post.id } })).status).toBe(
+      "requires_manual_check",
+    );
+
+    await prisma.publishJob.update({
+      where: { id: job.id },
+      data: { status: "pending", nextAttemptAt: null, claimedAt: null, claimedBy: null },
+    });
+    await publishing.processJob(job.id, "worker-2");
+    expect(telegram.calls).toBe(1);
   });
 
   it("claims a job atomically so only one worker processes it", async () => {

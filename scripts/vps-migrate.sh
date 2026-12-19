@@ -29,4 +29,4 @@ vps_postgres_running || {
   exit 1
 }
 
-vps_compose run --rm --no-deps --entrypoint npx app prisma migrate deploy
+vps_compose run --rm --no-deps --entrypoint node_modules/.bin/prisma app migrate deploy

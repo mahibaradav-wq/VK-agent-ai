@@ -615,6 +615,24 @@ PY
 assert_fail "env rejects identical token key" \
   bash -c 'source scripts/lib/vps-common.sh && vps_validate_production_env_file "'"$WORK/dup.env"'"'
 
+rotate_dir="$WORK/rotate-backups"
+mkdir -p "$rotate_dir"
+chmod 700 "$rotate_dir"
+for stamp in 20260101T000000Z 20260102T000000Z 20260103T000000Z; do
+  echo dump >"$rotate_dir/polka-db-$stamp.dump"
+  echo media >"$rotate_dir/polka-media-$stamp.tar.gz"
+  echo manifest >"$rotate_dir/polka-$stamp.sha256"
+done
+assert_ok "backup rotate dry-run keeps files" \
+  env BACKUP_DIR="$rotate_dir" KEEP_BACKUPS=2 bash scripts/backup-rotate.sh
+assert_ok "dry-run left oldest dump" test -f "$rotate_dir/polka-db-20260101T000000Z.dump"
+assert_ok "backup rotate deletes oldest set" \
+  env BACKUP_DIR="$rotate_dir" KEEP_BACKUPS=2 CONFIRM_ROTATE=YES bash scripts/backup-rotate.sh
+assert_file_missing "rotated oldest dump" "$rotate_dir/polka-db-20260101T000000Z.dump"
+assert_ok "rotate kept newest dump" test -f "$rotate_dir/polka-db-20260103T000000Z.dump"
+assert_fail "backup rotate refuses KEEP_BACKUPS=0" \
+  env BACKUP_DIR="$rotate_dir" KEEP_BACKUPS=0 bash scripts/backup-rotate.sh
+
 if [[ "$FAIL" -ne 0 ]]; then
   echo "vps-ops tests: $PASS passed, $FAIL failed" >&2
   exit 1

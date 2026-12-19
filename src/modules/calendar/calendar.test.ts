@@ -115,6 +115,7 @@ describe("content calendar", () => {
     const media = await prisma.mediaAsset.create({
       data: {
         workspaceId: owner.workspaceId,
+        projectId: owner.projectId,
         uploadedById: owner.userId,
         originalName: "cover.jpg",
         mimeType: "image/jpeg",

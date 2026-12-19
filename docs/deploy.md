@@ -61,7 +61,7 @@ npm start -- --hostname 0.0.0.0 --port 3000
 
 ```bash
 curl -fsS http://127.0.0.1:3000/api/health
-# {"ok":true,"db":"up"}
+# {"ok":true,"db":"up","storage":"up"}
 ```
 
 Отдельно, если сервер уже слушает 3000:
@@ -126,7 +126,7 @@ POSTGRES_PASSWORD=$(openssl rand -hex 16)
 ```bash
 bash scripts/vps-up.sh
 curl -fsS https://ваш-домен.ru/api/health
-# {"ok":true,"db":"up"}
+# {"ok":true,"db":"up","storage":"up"}
 ```
 
 `vps-up.sh` поднимает PostgreSQL, отдельно вызывает `scripts/vps-migrate.sh` (`FIRST_INSTALL=YES`) и только потом app/worker/caddy. Если том Postgres уже содержит `_prisma_migrations`, `vps-up.sh` отказывается продолжать — для обновления используйте `vps-pull.sh --plan` / `--apply`. Контейнер app больше не выполняет migrate при старте. App и worker работают от пользователя `polka` (uid 10001), не от root.

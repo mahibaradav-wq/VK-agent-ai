@@ -7,6 +7,9 @@ import { lockWorkspaceMetric, reserveUsage, USAGE_METRICS } from "@/modules/bill
 import { invalidateApprovals } from "@/modules/collaboration/approval";
 import { parsePlatforms } from "@/modules/posts/platforms";
 import { serializeVariants, type PlatformVariants } from "@/modules/posts/variants";
+import { lockMediaAssetsForMutation } from "@/modules/media/media-cleanup";
+import { postHasPendingManualResend } from "@/modules/publishing/manual-resend";
+import { lockPostById } from "@/modules/publishing/publish-job-lock";
 
 const postInclude = {
   versions: { orderBy: { number: "desc" as const } },
@@ -52,6 +55,60 @@ const studioInFlightStatuses: PostStatus[] = ["queued", "publishing"];
 export function createPostService(db: PrismaClient) {
   const access = createAccessService(db);
 
+  function studioCardWhere(workspaceId: string, projectId: string, exceptPostId?: string) {
+    return {
+      workspaceId,
+      projectId,
+      status: { in: studioClearableStatuses },
+      schedule: null,
+      ...(exceptPostId ? { id: { not: exceptPostId } } : {}),
+    };
+  }
+
+  async function cancelUnscheduledStudioCardsTx(
+    tx: Prisma.TransactionClient,
+    workspaceId: string,
+    projectId: string,
+    exceptPostId?: string,
+  ): Promise<string[]> {
+    const candidateIds = await tx.post.findMany({
+      where: studioCardWhere(workspaceId, projectId, exceptPostId),
+      select: { id: true },
+    });
+    if (candidateIds.length === 0) {
+      return [];
+    }
+
+    const changed: string[] = [];
+    for (const candidate of candidateIds) {
+      const updated = await tx.post.updateMany({
+        where: { ...studioCardWhere(workspaceId, projectId), id: candidate.id },
+        data: { status: "cancelled" },
+      });
+      if (updated.count === 1) {
+        changed.push(candidate.id);
+      }
+    }
+    return changed;
+  }
+
+  async function writeClearStudioCardsAudit(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    projectId: string,
+    cancelledIds: string[],
+  ) {
+    await tx.auditLog.create({
+      data: {
+        action: "CLEAR_STUDIO_CARDS",
+        entityType: "project",
+        entityId: projectId,
+        actorId: userId,
+        details: cancelledIds.join(","),
+      },
+    });
+  }
+
   async function loadBoundProject(workspaceId: string, projectId: string) {
     const project = await db.project.findUnique({ where: { id: projectId } });
     assertActiveProject(workspaceId, project);
@@ -92,15 +149,7 @@ export function createPostService(db: PrismaClient) {
       return loadBoundPost(workspaceId, postId);
     },
 
-    studioCardWhere(workspaceId: string, projectId: string, exceptPostId?: string) {
-      return {
-        workspaceId,
-        projectId,
-        status: { in: studioClearableStatuses },
-        schedule: null,
-        ...(exceptPostId ? { id: { not: exceptPostId } } : {}),
-      };
-    },
+    studioCardWhere,
 
     async listStudioCards(userId: string, workspaceId: string, projectId?: string) {
       await access.requirePermission(userId, workspaceId, "post.view");
@@ -147,27 +196,41 @@ export function createPostService(db: PrismaClient) {
     async clearUnscheduledStudioCards(userId: string, workspaceId: string, projectId: string, exceptPostId?: string) {
       await access.requirePermission(userId, workspaceId, "post.update");
       await loadBoundProject(workspaceId, projectId);
-      const where = this.studioCardWhere(workspaceId, projectId, exceptPostId);
-      const leftover = await db.post.findMany({ where, select: { id: true } });
-      if (leftover.length === 0) {
-        return 0;
-      }
+      let cleared = 0;
       await db.$transaction(async (tx) => {
-        await tx.post.updateMany({
-          where: { id: { in: leftover.map((item) => item.id) } },
-          data: { status: "cancelled" },
-        });
+        const cancelledIds = await cancelUnscheduledStudioCardsTx(tx, workspaceId, projectId, exceptPostId);
+        if (cancelledIds.length > 0) {
+          await writeClearStudioCardsAudit(tx, userId, projectId, cancelledIds);
+          cleared = cancelledIds.length;
+        }
+      });
+      return cleared;
+    },
+
+    async finalizeAgentComposePersistence(
+      userId: string,
+      workspaceId: string,
+      projectId: string,
+      exceptPostId: string,
+      audit: { aiRequestId: string; mediaIds: string[] },
+    ) {
+      await access.requirePermission(userId, workspaceId, "post.update");
+      await loadBoundProject(workspaceId, projectId);
+      await db.$transaction(async (tx) => {
+        const cancelledIds = await cancelUnscheduledStudioCardsTx(tx, workspaceId, projectId, exceptPostId);
+        if (cancelledIds.length > 0) {
+          await writeClearStudioCardsAudit(tx, userId, projectId, cancelledIds);
+        }
         await tx.auditLog.create({
           data: {
-            action: "CLEAR_STUDIO_CARDS",
-            entityType: "project",
-            entityId: projectId,
+            action: "COMPOSE_AGENT_POST",
+            entityType: "post",
+            entityId: exceptPostId,
             actorId: userId,
-            details: leftover.map((item) => item.id).join(","),
+            details: `${audit.aiRequestId}:${audit.mediaIds.join(",")}`,
           },
         });
       });
-      return leftover.length;
     },
 
     async collapseStudioPile(userId: string, workspaceId: string, projectId?: string) {
@@ -271,6 +334,7 @@ export function createPostService(db: PrismaClient) {
         platforms: string[];
         mediaIds: string[];
         variants?: PlatformVariants;
+        supplementalAudits?: Array<{ action: string; details: string }>;
       },
     ) {
       await access.requirePermission(userId, workspaceId, "post.update");
@@ -299,6 +363,9 @@ export function createPostService(db: PrismaClient) {
 
       for (const asset of media) {
         assertWorkspaceBound(workspaceId, asset, "Медиафайл");
+        if (asset.projectId !== post.projectId) {
+          throw new AccessError(403, "Медиафайл принадлежит другому проекту.");
+        }
       }
 
       const active = currentVersion(post);
@@ -317,7 +384,13 @@ export function createPostService(db: PrismaClient) {
       }
 
       const nextNumber = (post.versions[0]?.number ?? 0) + 1;
+      const serializePostForManualResend =
+        post.status === "requires_manual_check" || postHasPendingManualResend(post.targets);
       const updated = await db.$transaction(async (tx) => {
+        if (serializePostForManualResend) {
+          await lockPostById(tx, postId);
+        }
+        await lockMediaAssetsForMutation(tx, workspaceId, requestedMediaIds);
         if (active) {
           await tx.postVersion.update({
             where: { id: active.id },
@@ -404,6 +477,18 @@ export function createPostService(db: PrismaClient) {
             details: `v${nextNumber}`,
           },
         });
+
+        for (const entry of input.supplementalAudits ?? []) {
+          await tx.auditLog.create({
+            data: {
+              action: entry.action,
+              entityType: "post",
+              entityId: post.id,
+              actorId: userId,
+              details: entry.details,
+            },
+          });
+        }
 
         return version;
       });

@@ -2,6 +2,23 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 
 const accountInclude = { capabilities: true } satisfies Prisma.SocialAccountInclude;
 
+export async function findProjectVkAccount(
+  db: PrismaClient,
+  workspaceId: string,
+  projectId: string | null | undefined,
+) {
+  // Without an explicit project id Prisma would drop the filter and match any project or a
+  // workspace-global (projectId=null) account.
+  if (!projectId) {
+    return null;
+  }
+  return db.socialAccount.findFirst({
+    where: { workspaceId, projectId, platform: "vk", status: "connected" },
+    include: accountInclude,
+    orderBy: { updatedAt: "desc" },
+  });
+}
+
 export async function resolvePublishSocialAccount(
   db: PrismaClient,
   input: { targetId: string; workspaceId: string },

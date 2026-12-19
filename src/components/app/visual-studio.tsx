@@ -66,11 +66,11 @@ export function VisualStudio({
   const [videoSeconds, setVideoSeconds] = useState<VideoSeconds>(defaultVideoSeconds);
   const [visualPrompt, setVisualPrompt] = useState("");
   const [prepareHint, setPrepareHint] = useState("");
+  const [hydratedWorkspace, setHydratedWorkspace] = useState<string | null>(null);
   const [checkState, setCheckState] = useState<AiFormState>(idle);
   const [checkPending, startCheck] = useTransition();
   const unlimited = limit <= 0;
   const remaining = unlimited ? Number.POSITIVE_INFINITY : Math.max(0, limit - used);
-  const live = isVisualKindLive(kind);
   const aspects = visualAspectsByKind[kind];
   const slideCount = parseCarouselCount(carouselCount, kind);
   const needed = agentUsageUnits(kind, kind === "video" ? videoSeconds : carouselCount, copyCount);
@@ -84,27 +84,57 @@ export function VisualStudio({
   if (!unlimited && remaining < needed) {
     missing.push(`${needed} генерации в лимите этого месяца`);
   }
+  const live = isVisualKindLive(kind) && (unlimited || remaining >= needed);
 
   useEffect(() => {
+    setHydratedWorkspace(null);
     try {
       const raw = window.localStorage.getItem(settingsKey(workspaceId));
-      if (!raw) {
-        return;
+      if (raw) {
+        const saved = JSON.parse(raw) as {
+          kind?: string;
+          aspect?: string;
+          carouselCount?: number;
+          videoSeconds?: number;
+          visualPrompt?: string;
+        };
+        const nextKind = visualKinds.includes(saved.kind as VisualKind) ? (saved.kind as VisualKind) : "image";
+        setKind(nextKind);
+        setAspect(parseVisualAspect(saved.aspect ?? "", nextKind));
+        setCarouselCount(parseCarouselCount(saved.carouselCount, "carousel") as CarouselCount);
+        setVideoSeconds(parseVideoSeconds(saved.videoSeconds));
+        setVisualPrompt(typeof saved.visualPrompt === "string" ? saved.visualPrompt : "");
+      } else {
+        setKind("image");
+        setAspect(defaultVisualAspect("image"));
+        setCarouselCount(defaultCarouselCount);
+        setVideoSeconds(defaultVideoSeconds);
+        setVisualPrompt("");
       }
-      const saved = JSON.parse(raw) as { kind?: string; aspect?: string; carouselCount?: number; videoSeconds?: number };
-      const nextKind = visualKinds.includes(saved.kind as VisualKind) ? (saved.kind as VisualKind) : "image";
-      setKind(nextKind);
-      setAspect(parseVisualAspect(saved.aspect ?? "", nextKind));
-      setCarouselCount(parseCarouselCount(saved.carouselCount, "carousel") as CarouselCount);
-      setVideoSeconds(parseVideoSeconds(saved.videoSeconds));
     } catch {
-      // Keep defaults if the browser storage is empty or damaged.
+      setKind("image");
+      setAspect(defaultVisualAspect("image"));
+      setCarouselCount(defaultCarouselCount);
+      setVideoSeconds(defaultVideoSeconds);
+      setVisualPrompt("");
+    } finally {
+      setHydratedWorkspace(workspaceId);
     }
   }, [workspaceId]);
 
   useEffect(() => {
-    window.localStorage.setItem(settingsKey(workspaceId), JSON.stringify({ kind, aspect, carouselCount, videoSeconds }));
-  }, [aspect, carouselCount, kind, videoSeconds, workspaceId]);
+    if (hydratedWorkspace !== workspaceId) {
+      return;
+    }
+    try {
+      window.localStorage.setItem(
+        settingsKey(workspaceId),
+        JSON.stringify({ kind, aspect, carouselCount, videoSeconds, visualPrompt }),
+      );
+    } catch {
+      // Damaged or unavailable storage must not break Studio interactions.
+    }
+  }, [aspect, carouselCount, kind, videoSeconds, visualPrompt, workspaceId, hydratedWorkspace]);
 
   useEffect(() => {
     onLiveChange?.(live);

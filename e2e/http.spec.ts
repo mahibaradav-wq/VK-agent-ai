@@ -14,8 +14,8 @@ test("public pages and health do not leak secrets", async ({ request }) => {
 test("health reports the database without env values", async ({ request }) => {
   const response = await request.get("/api/health");
   expect(response.status()).toBe(200);
-  const payload = (await response.json()) as { ok: boolean; db: string };
-  expect(payload).toEqual({ ok: true, db: "up" });
+  const payload = (await response.json()) as { ok: boolean; db: string; storage: string };
+  expect(payload).toEqual({ ok: true, db: "up", storage: "up" });
 });
 
 test("security headers are present on the login page", async ({ request }) => {

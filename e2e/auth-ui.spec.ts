@@ -5,7 +5,7 @@ import { registerVerifyAndLogin } from "./helpers";
 test("register, verify from mailbox, enter cabinet, and stay out of admin", async ({ page }) => {
   await registerVerifyAndLogin(page);
   await expect(page.getByRole("heading", { name: "Дом по полочкам" })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Студия" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Студия", exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "Админка" })).toHaveCount(0);
 
   await page.goto("/admin");

@@ -1,6 +1,7 @@
 import Link from "next/link";
 
-import { auth, signOut } from "@/auth";
+import { auth } from "@/auth";
+import { logoutUser } from "@/modules/auth/actions";
 import { Button, ButtonLink } from "@/components/ui/button";
 import { Container } from "@/components/ui/container";
 import { navItems, siteConfig } from "@/lib/site-data";
@@ -35,12 +36,7 @@ export async function Header() {
                   Админка
                 </ButtonLink>
               ) : null}
-              <form
-                action={async () => {
-                  "use server";
-                  await signOut({ redirectTo: "/" });
-                }}
-              >
+              <form action={logoutUser}>
                 <Button type="submit" variant="secondary">
                   Выйти
                 </Button>

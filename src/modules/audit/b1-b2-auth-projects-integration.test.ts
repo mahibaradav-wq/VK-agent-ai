@@ -252,7 +252,10 @@ describe("PR73 Block B1/B2: Auth, isolation, server actions/APIs & projects life
     const { GET: getHealth } = await import("@/app/api/health/route");
     const healthResp = await getHealth();
     expect(healthResp.status).toBe(503);
-    expect(await healthResp.json()).toEqual({ ok: false, db: "down" });
+    const healthBody = (await healthResp.json()) as { ok: boolean; db: string; storage: string };
+    expect(healthBody.ok).toBe(false);
+    expect(healthBody.db).toBe("down");
+    expect(healthBody.storage === "up" || healthBody.storage === "down").toBe(true);
 
     vi.spyOn(prisma.user, "findUnique").mockRejectedValueOnce(new Error("DB connection refused"));
     const { GET: sessionCheck } = await import("@/app/api/auth/session-check/route");

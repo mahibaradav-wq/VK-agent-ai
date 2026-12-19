@@ -7,7 +7,10 @@ test("cabinet pages follow the approved menu", async ({ page }) => {
   await expect(page.getByRole("link", { name: "Админка" })).toHaveCount(0);
 
   await expect(page.getByRole("navigation", { name: "Кабинет" }).getByRole("link", { name: "Проекты" })).toBeVisible();
-  await expect(page.getByRole("navigation", { name: "Кабинет" }).getByRole("link", { name: "Студия" })).toBeVisible();
+  await expect(
+    page.getByRole("navigation", { name: "Кабинет" }).getByRole("link", { name: "Студия", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Кабинет" }).getByRole("link", { name: "Мульти-студия" })).toBeVisible();
   await expect(page.getByRole("navigation", { name: "Кабинет" }).getByRole("link", { name: "Товары" })).toBeVisible();
   await expect(page.getByRole("navigation", { name: "Кабинет" }).getByRole("link", { name: /API/ })).toBeVisible();
   await page.getByRole("navigation", { name: "Кабинет" }).getByRole("link", { name: /API/ }).click();
