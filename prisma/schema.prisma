@@ -46,6 +46,9 @@ model User {
   aiConnections          WorkspaceAiConnection[]
   vkWatchCredentials     VkWatchCredential[]
   shopPartnerCredentials ShopPartnerCredential[]
+  contentIdeas           ContentIdea[]
+  platformDraftVersions  PlatformDraftVersion[]
+  platformDraftPublishJobs PlatformDraftPublishJob[]
 }
 
 model Account {
@@ -123,6 +126,9 @@ model Workspace {
   shopPartnerCredentials ShopPartnerCredential[]
   aiOverageSettlements   AiOverageSettlement[]
   mediaCleanupJobs       MediaCleanupJob[]
+  contentIdeas           ContentIdea[]
+  platformDrafts         PlatformDraft[]
+  platformDraftPublishJobs PlatformDraftPublishJob[]
 }
 
 model WorkspaceMember {
@@ -156,6 +162,8 @@ model Project {
   vkWatchCredentials     VkWatchCredential[]
   vkWatchCommunities     VkWatchCommunity[]
   mediaAssets            MediaAsset[]
+  contentIdeas           ContentIdea[]
+  platformDrafts         PlatformDraft[]
 
   @@index([workspaceId, archivedAt])
 }
@@ -261,6 +269,7 @@ model MediaAsset {
   project       Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
   uploadedBy    User        @relation(fields: [uploadedById], references: [id], onDelete: Cascade)
   posts         PostMedia[]
+  platformDrafts PlatformDraftMedia[]
 
   @@index([workspaceId, projectId, createdAt])
 }
@@ -316,6 +325,7 @@ model SocialAccount {
   capabilities       SocialAccountCapability[]
   targets            PostTarget[]
   analyticsSnapshots AnalyticsSnapshot[]
+  platformDrafts     PlatformDraft[]
 
   @@index([workspaceId, platform, status])
 }
@@ -820,4 +830,114 @@ model MediaCleanupJob {
 
   @@index([workspaceId, status, createdAt])
   @@index([status, leaseUntil])
+}
+
+enum PlatformDraftStatus {
+  draft
+  in_editing
+  ready
+  scheduled
+  queued
+  publishing
+  published
+  failed
+  requires_manual_publishing
+  waiting_platform_approval
+}
+
+model ContentIdea {
+  id          String          @id @default(cuid())
+  workspaceId String
+  projectId   String
+  authorId    String
+  title       String
+  brief       String          @db.Text
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+  workspace   Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  project     Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  author      User            @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  drafts      PlatformDraft[]
+
+  @@index([workspaceId, projectId, createdAt])
+}
+
+model PlatformDraft {
+  id              String                @id @default(cuid())
+  ideaId          String
+  workspaceId     String
+  projectId       String
+  platform        String
+  contentType     String
+  status          PlatformDraftStatus   @default(draft)
+  socialAccountId String?
+  scheduledAt     DateTime?
+  createdAt       DateTime              @default(now())
+  updatedAt       DateTime              @updatedAt
+  idea            ContentIdea           @relation(fields: [ideaId], references: [id], onDelete: Cascade)
+  workspace       Workspace             @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  project         Project               @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  socialAccount   SocialAccount?        @relation(fields: [socialAccountId], references: [id], onDelete: SetNull)
+  versions        PlatformDraftVersion[]
+  media           PlatformDraftMedia[]
+  publishJobs     PlatformDraftPublishJob[]
+
+  @@unique([ideaId, platform])
+  @@index([workspaceId, projectId, platform, status])
+}
+
+model PlatformDraftVersion {
+  id          String   @id @default(cuid())
+  draftId     String
+  number      Int
+  title       String
+  subtitle    String   @default("")
+  body        String   @db.Text
+  bodyJson    String   @default("{}") @db.Text
+  promptKind  String   @default("")
+  createdById String
+  createdAt   DateTime @default(now())
+  supersededAt DateTime?
+  draft       PlatformDraft @relation(fields: [draftId], references: [id], onDelete: Cascade)
+  createdBy   User     @relation(fields: [createdById], references: [id], onDelete: Cascade)
+  publishJobs PlatformDraftPublishJob[]
+
+  @@unique([draftId, number])
+}
+
+model PlatformDraftMedia {
+  id        String      @id @default(cuid())
+  draftId   String
+  mediaId   String
+  sortOrder Int         @default(0)
+  role      String      @default("attachment")
+  draft     PlatformDraft @relation(fields: [draftId], references: [id], onDelete: Cascade)
+  media     MediaAsset  @relation(fields: [mediaId], references: [id], onDelete: Cascade)
+
+  @@unique([draftId, mediaId])
+}
+
+model PlatformDraftPublishJob {
+  id             String           @id @default(cuid())
+  workspaceId    String
+  projectId      String
+  draftId        String
+  draftVersionId String
+  platform       String
+  idempotencyKey String           @unique
+  status         PublishJobStatus @default(pending)
+  attemptCount   Int              @default(0)
+  maxAttempts    Int              @default(5)
+  lastError      String?          @db.Text
+  externalId     String?
+  createdById    String?
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+  workspace      Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  draft          PlatformDraft      @relation(fields: [draftId], references: [id], onDelete: Cascade)
+  draftVersion   PlatformDraftVersion @relation(fields: [draftVersionId], references: [id], onDelete: Cascade)
+  createdBy      User?            @relation(fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId, status, updatedAt])
+  @@index([draftId, status])
 }

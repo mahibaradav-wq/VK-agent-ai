@@ -2,6 +2,7 @@ export const cabinetNav = [
   { href: "/app", label: "Проекты" },
   { href: "/app/calendar", label: "Календарь" },
   { href: "/app/studio", label: "Студия" },
+  { href: "/app/multi-studio", label: "Мульти-студия" },
   { href: "/app/ideas", label: "Идеи" },
   { href: "/app/products", label: "Товары" },
   { href: "/app/connections", label: "Подключения" },
@@ -26,6 +27,7 @@ export const cabinetRedirects: Record<string, string> = {
 export const cabinetEnterPaths = [
   "/app/calendar",
   "/app/studio",
+  "/app/multi-studio",
   "/app/ideas",
   "/app/products",
   "/app/connections",

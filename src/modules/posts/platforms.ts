@@ -14,6 +14,24 @@ export const previewPlatforms = [
     live: true,
     hint: "Стена сообщества через wall.post. Текст — ключ клуба. Нативное фото — ключ админа (photos.getWallUploadServer). Без него картинку скачиваете и кладёте во ВК вручную.",
   },
+  {
+    id: "zen",
+    label: "Яндекс Дзен",
+    live: false,
+    hint: "Мульти-студия: подготовка и экспорт. Прямая публикация через API недоступна в этом проекте.",
+  },
+  {
+    id: "tiktok",
+    label: "TikTok",
+    live: false,
+    hint: "Мульти-студия: сценарий и метаданные. Direct Post только после одобрения TikTok API.",
+  },
+  {
+    id: "instagram",
+    label: "Instagram",
+    live: false,
+    hint: "Мульти-студия: подготовка постов/Reels. Graph API требует бизнес-аккаунт и OAuth Meta.",
+  },
 ] as const;
 
 export type PreviewPlatformId = (typeof previewPlatforms)[number]["id"];
