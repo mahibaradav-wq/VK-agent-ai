@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { Prisma, PrismaClient, PublishAttemptKind, PublishJobStatus } from "@prisma/client";
 
 import { AccessError, assertWorkspaceBound } from "@/modules/access/permissions";
@@ -13,6 +14,7 @@ import { createDefaultAdapters, type AdapterRegistry, type PublishOutcome } from
 import { getPublishQueue, type QueueDriver } from "@/server/queue";
 
 const STALE_CLAIM_MS = 2 * 60 * 1000;
+const CLAIM_HEARTBEAT_MS = 30 * 1000;
 
 const jobInclude = {
   post: {
@@ -76,6 +78,7 @@ export function createPublishService(
     adapters?: AdapterRegistry;
     backoff?: number[];
     now?: () => Date;
+    leaseHeartbeatMs?: number;
   },
 ) {
   const access = createAccessService(db);
@@ -83,6 +86,7 @@ export function createPublishService(
   const adapters = options?.adapters ?? createDefaultAdapters(db);
   const backoff = options?.backoff ?? defaultBackoffMs;
   const now = options?.now ?? (() => new Date());
+  const leaseHeartbeatMs = options?.leaseHeartbeatMs ?? CLAIM_HEARTBEAT_MS;
 
   async function loadBoundPost(workspaceId: string, postId: string) {
     const post = await db.post.findUnique({
@@ -109,30 +113,75 @@ export function createPublishService(
     }
   }
 
-  async function releaseStalePublish(post: LoadedPost) {
-    const staleBefore = new Date(now().getTime() - STALE_CLAIM_MS);
-    const recovered = await db.publishJob.updateMany({
+  async function renewClaim(jobId: string, claimToken: string) {
+    const renewed = await db.publishJob.updateMany({
+      where: { id: jobId, status: "processing", claimedBy: claimToken },
+      data: { claimedAt: now() },
+    });
+    return renewed.count === 1;
+  }
+
+  async function recoverStaleJobs(
+    at = now(),
+    scope: { postId?: string; workspaceId?: string } = {},
+  ) {
+    const staleBefore = new Date(at.getTime() - STALE_CLAIM_MS);
+    const scoped = {
+      ...(scope.postId ? { postId: scope.postId } : {}),
+      ...(scope.workspaceId ? { workspaceId: scope.workspaceId } : {}),
+    };
+
+    await db.publishJob.updateMany({
       where: {
-        postId: post.id,
-        status: { in: ["claimed", "processing"] },
+        ...scoped,
+        status: "claimed",
         claimedAt: { lte: staleBefore },
       },
-      data: {
-        status: "failed",
-        lastError: "Задача зависла при публикации и снята с обработки.",
+      data: { status: "pending", claimedAt: null, claimedBy: null },
+    });
+
+    const staleProcessing = await db.publishJob.findMany({
+      where: {
+        ...scoped,
+        status: "processing",
+        claimedAt: { lte: staleBefore },
       },
+      select: { id: true, postId: true },
     });
-    if (recovered.count === 0) {
-      return post;
+
+    for (const job of staleProcessing) {
+      const recovered = await db.publishJob.updateMany({
+        where: {
+          id: job.id,
+          status: "processing",
+          claimedAt: { lte: staleBefore },
+        },
+        data: {
+          status: "requires_manual_check",
+          claimedAt: null,
+          claimedBy: null,
+          lastError: "Истёк срок обработки. Результат внешней публикации не подтверждён; требуется ручная проверка.",
+        },
+      });
+      if (recovered.count !== 1) {
+        continue;
+      }
+      await db.post.update({
+        where: { id: job.postId },
+        data: { status: "failed" },
+      });
+      await db.postTarget.updateMany({
+        where: { postId: job.postId, status: "publishing" },
+        data: {
+          status: "requires_manual_check",
+          lastError: "Результат внешней публикации не подтверждён; автоматический повтор заблокирован.",
+        },
+      });
     }
-    await db.post.update({
-      where: { id: post.id },
-      data: { status: "failed" },
-    });
-    await db.postTarget.updateMany({
-      where: { postId: post.id, status: "publishing" },
-      data: { status: "failed", lastError: "Задача зависла при публикации и снята с обработки." },
-    });
+  }
+
+  async function releaseStalePublish(post: LoadedPost) {
+    await recoverStaleJobs(now(), { postId: post.id });
     return loadBoundPost(post.workspaceId, post.id);
   }
 
@@ -347,6 +396,7 @@ export function createPublishService(
     },
 
     async claim(jobId: string, workerId: string, at = now()) {
+      const claimToken = `${workerId}:${randomUUID()}`;
       const claimed = await db.publishJob.updateMany({
         where: {
           id: jobId,
@@ -356,7 +406,7 @@ export function createPublishService(
         data: {
           status: "claimed",
           claimedAt: at,
-          claimedBy: workerId,
+          claimedBy: claimToken,
           attemptCount: { increment: 1 },
         },
       });
@@ -368,18 +418,38 @@ export function createPublishService(
 
     async processJob(jobId: string, workerId: string, at = now()) {
       const claimed = await this.claim(jobId, workerId, at);
-      if (!claimed) {
+      if (!claimed?.claimedBy) {
         return {
           skipped: true as const,
           job: await db.publishJob.findUnique({ where: { id: jobId }, include: jobInclude }),
         };
       }
 
+      const claimToken = claimed.claimedBy;
+      let heartbeatInFlight = false;
+      let heartbeatTimer: ReturnType<typeof setInterval> | undefined;
+
       try {
-      await db.publishJob.update({
-        where: { id: jobId },
-        data: { status: "processing" },
+      const processing = await db.publishJob.updateMany({
+        where: { id: jobId, status: "claimed", claimedBy: claimToken },
+        data: { status: "processing", claimedAt: now() },
       });
+      if (processing.count !== 1) {
+        return {
+          skipped: true as const,
+          job: await db.publishJob.findUnique({ where: { id: jobId }, include: jobInclude }),
+        };
+      }
+      heartbeatTimer = setInterval(() => {
+        if (heartbeatInFlight) return;
+        heartbeatInFlight = true;
+        void renewClaim(jobId, claimToken)
+          .catch(() => false)
+          .finally(() => {
+            heartbeatInFlight = false;
+          });
+      }, leaseHeartbeatMs);
+      heartbeatTimer.unref?.();
       await db.post.update({
         where: { id: claimed.postId },
         data: { status: "publishing" },
@@ -452,6 +522,13 @@ export function createPublishService(
           };
         }
         const finishedAt = now();
+
+        if (!(await renewClaim(jobId, claimToken))) {
+          return {
+            skipped: true as const,
+            job: await db.publishJob.findUnique({ where: { id: jobId }, include: jobInclude }),
+          };
+        }
 
         await db.publishAttempt.upsert({
           where: {
@@ -561,10 +638,22 @@ export function createPublishService(
         await db.post.update({ where: { id: post.id }, data: { status: "published" } });
       }
 
-      await db.publishJob.update({
-        where: { id: jobId },
-        data: { status: jobStatus, nextAttemptAt, lastError },
+      if (!(await renewClaim(jobId, claimToken))) {
+        return {
+          skipped: true as const,
+          job: await db.publishJob.findUnique({ where: { id: jobId }, include: jobInclude }),
+        };
+      }
+      const finalized = await db.publishJob.updateMany({
+        where: { id: jobId, status: "processing", claimedBy: claimToken },
+        data: { status: jobStatus, nextAttemptAt, lastError, claimedAt: null, claimedBy: null },
       });
+      if (finalized.count !== 1) {
+        return {
+          skipped: true as const,
+          job: await db.publishJob.findUnique({ where: { id: jobId }, include: jobInclude }),
+        };
+      }
 
       if (jobStatus === "completed" || jobStatus === "failed" || jobStatus === "requires_manual_check") {
         const owners = await db.workspaceMember.findMany({
@@ -588,31 +677,39 @@ export function createPublishService(
       };
       } catch (error) {
         const message = error instanceof Error ? error.message : "Внутренняя ошибка публикации.";
-        await db.publishJob.update({
-          where: { id: jobId },
-          data: { status: "failed", lastError: message },
+        const recovered = await db.publishJob.updateMany({
+          where: { id: jobId, status: "processing", claimedBy: claimToken },
+          data: {
+            status: "requires_manual_check",
+            claimedAt: null,
+            claimedBy: null,
+            lastError: `Результат обработки не подтверждён: ${message}`,
+          },
         });
-        await db.post.update({
-          where: { id: claimed.postId },
-          data: { status: "failed" },
-        });
+        if (recovered.count === 1) {
+          await db.post.update({
+            where: { id: claimed.postId },
+            data: { status: "failed" },
+          });
+          await db.postTarget.updateMany({
+            where: { postId: claimed.postId, status: "publishing" },
+            data: {
+              status: "requires_manual_check",
+              lastError: "Результат внешней публикации не подтверждён; автоматический повтор заблокирован.",
+            },
+          });
+        }
         return {
-          skipped: false as const,
+          skipped: recovered.count !== 1,
           job: await db.publishJob.findUnique({ where: { id: jobId }, include: jobInclude }),
         };
+      } finally {
+        if (heartbeatTimer) clearInterval(heartbeatTimer);
       }
     },
 
     async processDueJobs(workerId: string, at = now(), workspaceId?: string) {
-      const staleBefore = new Date(at.getTime() - STALE_CLAIM_MS);
-      await db.publishJob.updateMany({
-        where: {
-          workspaceId: workspaceId || undefined,
-          status: { in: ["claimed", "processing"] },
-          claimedAt: { lte: staleBefore },
-        },
-        data: { status: "pending", claimedBy: null },
-      });
+      await recoverStaleJobs(at, { workspaceId });
       const due = await db.publishJob.findMany({
         where: {
           workspaceId: workspaceId || undefined,
