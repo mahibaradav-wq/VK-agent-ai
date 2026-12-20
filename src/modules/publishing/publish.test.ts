@@ -462,9 +462,9 @@ describe("publishing queue", () => {
     expect(bodies).toEqual({ telegram: "Текст для канала", vk: "Текст для стены" });
   });
 
-  it("reclaims a stale processing job instead of leaving the post locked", async () => {
-    const owner = await registerOwner("pub-stale");
-    const post = await draftWithTargets(owner, ["vk"], "Завис");
+  it("moves a stale processing job to manual review instead of risking a duplicate publish", async () => {
+    const owner = await registerOwner("pub-stale-processing");
+    const post = await draftWithTargets(owner, ["vk"], "Зависшая отправка");
     await approveCurrent(owner, post.id);
     const publishing = createPublishService(prisma, { queue: createInlineQueue() });
     const job = await publishing.enqueue(owner.userId, owner.workspaceId, post.id);
@@ -478,8 +478,77 @@ describe("publishing queue", () => {
 
     const later = new Date("2026-10-14T12:05:00.000Z");
     const results = await publishing.processDueJobs("worker-recover", later);
+    const storedJob = await prisma.publishJob.findUniqueOrThrow({ where: { id: job.id } });
+    const storedPost = await prisma.post.findUniqueOrThrow({
+      where: { id: post.id },
+      include: { targets: true },
+    });
+    expect(results).toHaveLength(0);
+    expect(storedJob.status).toBe("requires_manual_check");
+    expect(storedPost.status).toBe("failed");
+    expect(storedPost.targets[0]?.status).toBe("requires_manual_check");
+  });
+
+  it("reclaims a stale claimed job because no external publish has started", async () => {
+    const owner = await registerOwner("pub-stale-claimed");
+    const post = await draftWithTargets(owner, ["vk"], "Захват без отправки");
+    await approveCurrent(owner, post.id);
+    const vk = scripted("vk", [{ kind: "success", externalId: "stale-claim-ok" }]);
+    const publishing = createPublishService(prisma, {
+      queue: createInlineQueue(),
+      adapters: createAdapterRegistry([vk]),
+    });
+    const job = await publishing.enqueue(owner.userId, owner.workspaceId, post.id);
+    await prisma.publishJob.update({
+      where: { id: job.id },
+      data: {
+        status: "claimed",
+        claimedAt: new Date("2026-10-14T12:00:00.000Z"),
+        claimedBy: "dead-worker",
+        attemptCount: 1,
+      },
+    });
+
+    const results = await publishing.processDueJobs("worker-recover-claimed", new Date("2026-10-14T12:05:00.000Z"));
     expect(results.some((item) => !item.skipped)).toBe(true);
-    expect((await prisma.post.findUniqueOrThrow({ where: { id: post.id } })).status).toBe("failed");
-    expect((await prisma.publishJob.findUniqueOrThrow({ where: { id: job.id } })).status).toBe("failed");
+    expect(vk.calls).toBe(1);
+    expect((await prisma.publishJob.findUniqueOrThrow({ where: { id: job.id } })).status).toBe("completed");
+  });
+
+  it("renews the processing lease while an external publish is still running", async () => {
+    const owner = await registerOwner("pub-lease-heartbeat");
+    const post = await draftWithTargets(owner, ["vk"], "Долгая отправка");
+    await approveCurrent(owner, post.id);
+    let markStarted!: () => void;
+    let finishPublish!: () => void;
+    const started = new Promise<void>((resolve) => {
+      markStarted = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      finishPublish = resolve;
+    });
+    const vk: SocialAdapter = {
+      platform: "vk",
+      async publish() {
+        markStarted();
+        await gate;
+        return { kind: "success", externalId: "lease-heartbeat-ok" };
+      },
+    };
+    const publishing = createPublishService(prisma, {
+      queue: createInlineQueue(),
+      adapters: createAdapterRegistry([vk]),
+      leaseHeartbeatMs: 10,
+    });
+    const job = await publishing.enqueue(owner.userId, owner.workspaceId, post.id);
+    const processing = publishing.processJob(job.id, "worker-long-publish");
+    await started;
+    const before = await prisma.publishJob.findUniqueOrThrow({ where: { id: job.id } });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const after = await prisma.publishJob.findUniqueOrThrow({ where: { id: job.id } });
+    expect(after.claimedAt?.getTime()).toBeGreaterThan(before.claimedAt?.getTime() ?? 0);
+    finishPublish();
+    const result = await processing;
+    expect(result.job?.status).toBe("completed");
   });
 });
