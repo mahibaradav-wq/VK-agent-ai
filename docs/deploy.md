@@ -78,7 +78,7 @@ npm run test:e2e
 
 ### Что купить
 
-1. **Домен**, например `polkasocial.ru` или `dom-po-polochkam.ru`, у REG.RU, Timeweb или nic.ru.
+1. **Домен** планового запуска: `24dom-po-polochkam.ru`. Кабинет: `https://24dom-po-polochkam.ru/app`. Написание `24dom-po-polockam.ru` не использовать.
 2. **VPS** Ubuntu 22.04/24.04, от 2 ГБ RAM, открытые порты 22/80/443. Подойдут Timeweb Cloud, Selectel, REG.RU VPS, FirstVDS.
 
 Vercel/Railway для этого проекта хуже: нужны PostgreSQL, воркер очереди, файлы медиатеки и постоянный `AUTH_URL`. Один VPS с Docker закрывает всё.
@@ -92,7 +92,7 @@ Vercel/Railway для этого проекта хуже: нужны PostgreSQL,
 | A | `@` | публичный IPv4 вашего VPS |
 | A | `www` | тот же IPv4 (нужна для редиректа `www` → apex в `deploy/Caddyfile`) |
 
-`SITE_DOMAIN` задавайте **без** `www` (например `example.com`). Caddy обслуживает apex и перенаправляет `www.{$SITE_DOMAIN}` на HTTPS apex. Без A-записи `www` выпуск сертификата для `www` будет сбоить.
+`SITE_DOMAIN` задавайте **без** `www` (`24dom-po-polochkam.ru`). `AUTH_URL` и `NEXT_PUBLIC_SITE_URL` — `https://24dom-po-polochkam.ru`, без `/app`. Caddy обслуживает apex и перенаправляет `www.{$SITE_DOMAIN}` на HTTPS apex. Без A-записи `www` выпуск сертификата для `www` будет сбоить.
 
 Подождите, пока `ping ваш-домен.ru` начнёт отвечать с IP сервера. До этого Caddy не получит сертификат.
 
@@ -151,26 +151,9 @@ bash scripts/vps-pull.sh --apply <ветка-или-sha>
 
 ## Почему облачный агент Cursor не заходит на VPS
 
-Это не «права в чате». Cursor крутится на **другой** машине, не на Timeweb. VPS пускает только тех, чей **публичный** SSH-ключ уже лежит в `/root/.ssh/authorized_keys` (или в ключах сервера в панели Timeweb). У облачной машины такого ключа нет, поэтому `ssh root@24dom-po-polochkam.ru` отвечает `Permission denied (publickey,password)`.
+P3.2 и предыдущие пакеты готовности **не подключаются по SSH и не выкладывают сайт**. Production deploy, DNS, firewall и секреты выполняет только владелец после отдельного подтверждения. Пароль root и содержимое `.env.production` в чат не присылайте.
 
-Разрешение в переписке ключ на сервер не добавляет. Пароль root в чат не присылайте.
-
-### Один раз: ключ в Timeweb, чтобы агент мог выложить
-
-В [панели Timeweb](https://timeweb.cloud/) откройте VPS → SSH-ключи и добавьте эту строку целиком:
-
-```
-ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILh3zvl5RyoqR5SDpLTB+MrmDy2amBvOF5921rrcYX2N cursor-agent-polka-deploy
-```
-
-Или с компьютера, где вход на сервер уже есть:
-
-```bash
-echo 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILh3zvl5RyoqR5SDpLTB+MrmDy2amBvOF5921rrcYX2N cursor-agent-polka-deploy' \
-  | ssh root@24dom-po-polochkam.ru 'umask 077; mkdir -p ~/.ssh; cat >> ~/.ssh/authorized_keys'
-```
-
-Задание подготовки VPS **не подключается по SSH и не выкладывает сайт**. Ключ на сервер не добавлялся. Следующий этап — только после отдельного подтверждения владельца.
+Не добавляйте SSH-ключи агента по этой инструкции: такого шага в текущем runbook нет.
 
 ### GitHub Deploy VPS — отключён
 

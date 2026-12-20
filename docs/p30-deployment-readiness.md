@@ -39,4 +39,4 @@ Caddy выпускает сертификат Let's Encrypt сам, когда D
 
 ## Staging и production
 
-Отдельного staging-стека в репозитории нет. Для будущего staging нужны другой домен, другой `.env`, другие тома и отдельная БД. Нельзя направлять staging на production `DATABASE_URL`.
+Изолированный staging есть: `docker-compose.staging.yml`, проект `polka-staging`, база `polka_staging`, HTTP только на `127.0.0.1:8080`. Staging не использует production Compose, `.env.production` и production-домен `24dom-po-polochkam.ru`. Нельзя направлять staging на production `DATABASE_URL`.

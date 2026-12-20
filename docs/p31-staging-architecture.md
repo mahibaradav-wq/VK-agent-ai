@@ -22,7 +22,7 @@
 - `SOCIAL_PUBLISH_LIVE=false`
 - `AI_LIVE_ENABLED=false`
 - `AUTH_DEV_MAILBOX=true` только на этом изолированном HTTP-стенде
-- Старый домен `24dom-po-polockam.ru` запрещён проверкой env
+- Production-домен `24dom-po-polochkam.ru` и ошибочное написание `24dom-po-polockam.ru` запрещены проверкой env
 - Production TLS остаётся в `deploy/Caddyfile` и на staging не выпускается
 
 ## Очереди

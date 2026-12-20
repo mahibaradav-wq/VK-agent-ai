@@ -70,8 +70,8 @@ staging_validate_env_file() {
     echo "POLKA_STAGING=true is required in the staging env file." >&2
     return 1
   fi
-  if [[ "$domain" == *24dom-po-polockam.ru* || "$site_url" == *24dom-po-polockam.ru* ]]; then
-    echo "Staging refuses the old POLKA domain." >&2
+  if [[ "$domain" == *24dom-po-polochkam.ru* || "$site_url" == *24dom-po-polochkam.ru* || "$auth_url" == *24dom-po-polochkam.ru* || "$domain" == *24dom-po-polockam.ru* || "$site_url" == *24dom-po-polockam.ru* || "$auth_url" == *24dom-po-polockam.ru* ]]; then
+    echo "Staging refuses the POLKA production domain." >&2
     return 1
   fi
   if [[ "$site_url" != "http://127.0.0.1:8080" && "$site_url" != "http://localhost:8080" ]]; then

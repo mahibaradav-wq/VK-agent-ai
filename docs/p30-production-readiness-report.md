@@ -47,7 +47,7 @@ SSH, deploy, production migrations, смена DNS/TLS, live social API, `SOCIAL
 
 ## Для реального production deployment ещё нужно
 
-1. Решение владельца и отдельный сервер/домен. Старый хост не считается подтверждённой целью.
+1. Решение владельца и отдельный сервер. Плановая цель кабинета: `https://24dom-po-polochkam.ru/app`. DNS, TLS и сам сервер этим пакетом не подтверждались.
 2. Docker на сервере, firewall, `.env.production` с уникальными секретами.
 3. DNS A и при необходимости AAAA.
 4. Первая установка `vps-up.sh` и проверка HTTPS health.

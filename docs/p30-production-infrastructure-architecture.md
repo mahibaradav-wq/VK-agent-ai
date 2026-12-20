@@ -1,6 +1,6 @@
 # P3.0 — архитектура production-инфраструктуры
 
-Документ описывает **репозиторий**, не живой сервер. SSH, deploy и обследование ранее использовавшегося хоста не выполнялись. Домен `24dom-po-polockam.ru` не считается целью нового развёртывания.
+Документ описывает **репозиторий**, не живой сервер. SSH, deploy и обследование ранее использовавшегося хоста не выполнялись. Плановая цель запуска кабинета: `https://24dom-po-polochkam.ru/app`. Написание `24dom-po-polockam.ru` — ошибка.
 
 ## Компоненты
 
@@ -11,7 +11,7 @@
 | ORM/миграции | `prisma migrate deploy` только через `scripts/vps-migrate.sh` | не при старте контейнера |
 | Очередь по умолчанию | `PublishJob` в PostgreSQL, worker poll каждые 5 с | без `REDIS_URL` |
 | Redis | опциональный профиль Compose `redis`, BullMQ если задан `REDIS_URL` | `docker-compose.prod.yml`, профиль не стартует сам |
-| Worker | `npx tsx src/server/queue/worker.ts`, uid 10001 | heartbeat `/tmp/polka-worker-heartbeat` |
+| Worker | `node_modules/.bin/tsx src/server/queue/worker.ts`, uid 10001 | heartbeat `/tmp/polka-worker-heartbeat` |
 | Медиа | локальный том `media_data` → `/app/data/media` | `STORAGE_DRIVER=local` по умолчанию |
 | S3 | код есть, production Compose MinIO не поднимает | только если заданы `S3_*` |
 | Прокси/TLS | Caddy 2, порты 80/443 | `deploy/Caddyfile` |

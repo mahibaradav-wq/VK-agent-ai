@@ -77,6 +77,12 @@ export function assertStagingGuards(env: Record<string, string | undefined> = pr
   if (name !== "polka_staging") {
     throw new Error("Staging DATABASE_URL должен использовать базу polka_staging.");
   }
+  const publicHosts = [env.AUTH_URL, env.NEXT_PUBLIC_SITE_URL, env.SITE_DOMAIN]
+    .map((value) => value?.trim() ?? "")
+    .join(" ");
+  if (publicHosts.includes("24dom-po-polochkam.ru") || publicHosts.includes("24dom-po-polockam.ru")) {
+    throw new Error("Staging не должен использовать production-домен POLKA.");
+  }
 }
 
 export function assertNoSecretLeak(text: string, label = "response") {

@@ -81,6 +81,12 @@ describe("security invariants", () => {
       }),
     ).toThrow(/polka_staging/);
     expect(() => assertStagingGuards({ ...safe, POLKA_STAGING: "false" })).toThrow(/POLKA_STAGING/);
+    expect(() =>
+      assertStagingGuards({
+        ...safe,
+        AUTH_URL: "https://24dom-po-polochkam.ru",
+      }),
+    ).toThrow(/production-домен/);
   });
 
   it("declares clickjacking and CSP headers", () => {

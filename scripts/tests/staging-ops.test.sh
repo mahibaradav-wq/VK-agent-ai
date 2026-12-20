@@ -74,7 +74,12 @@ assert_fail "refuses paid AI" staging_validate_env_file "$ai"
 old="$WORK/old-domain.env"
 write_env "$old"
 sed -i 's/staging.localhost/24dom-po-polockam.ru/' "$old"
-assert_fail "refuses old POLKA domain" staging_validate_env_file "$old"
+assert_fail "refuses misspelled POLKA domain" staging_validate_env_file "$old"
+
+prod_domain="$WORK/prod-domain.env"
+write_env "$prod_domain"
+sed -i 's/staging.localhost/24dom-po-polochkam.ru/' "$prod_domain"
+assert_fail "refuses POLKA production domain" staging_validate_env_file "$prod_domain"
 
 db="$WORK/db.env"
 write_env "$db"

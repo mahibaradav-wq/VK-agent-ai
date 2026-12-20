@@ -594,7 +594,7 @@ assert_fail "vps-up rejects mailbox" \
   bash -c 'source scripts/lib/vps-common.sh && echo AUTH_DEV_MAILBOX=true >>'"$ENV_PROBE"' && vps_validate_production_env_file "'"$ENV_PROBE"'"'
 
 echo "AUTH_DEV_MAILBOX=" >"$WORK/mailbox.env"
-cat "$ENV_PROBE" >"$WORK/ok.env"
+grep -v '^AUTH_DEV_MAILBOX=' "$ENV_PROBE" >"$WORK/ok.env"
 echo "TOKEN_ENCRYPTION_KEY=$(grep AUTH_SECRET "$WORK/ok.env" | cut -d= -f2-)" >>"$WORK/dup.env"
 # rebuild dup env properly
 python3 - "$WORK/ok.env" "$WORK/dup.env" <<'PY'
@@ -614,6 +614,66 @@ dest.write_text("\n".join(lines) + "\n")
 PY
 assert_fail "env rejects identical token key" \
   bash -c 'source scripts/lib/vps-common.sh && vps_validate_production_env_file "'"$WORK/dup.env"'"'
+
+python3 - "$WORK/ok.env" "$WORK/no-acme.env" <<'PY'
+from pathlib import Path
+import sys
+src, dest = Path(sys.argv[1]), Path(sys.argv[2])
+lines = [line for line in src.read_text().splitlines() if not line.startswith("ACME_EMAIL=")]
+dest.write_text("\n".join(lines) + "\n")
+PY
+assert_fail "env rejects missing ACME_EMAIL" \
+  bash -c 'source scripts/lib/vps-common.sh && vps_validate_production_env_file "'"$WORK/no-acme.env"'"'
+
+python3 - "$WORK/ok.env" "$WORK/placeholder-acme.env" <<'PY'
+from pathlib import Path
+import sys
+src, dest = Path(sys.argv[1]), Path(sys.argv[2])
+lines = []
+for line in src.read_text().splitlines():
+    if line.startswith("ACME_EMAIL="):
+        lines.append("ACME_EMAIL=admin@example.com")
+    else:
+        lines.append(line)
+dest.write_text("\n".join(lines) + "\n")
+PY
+assert_fail "env rejects placeholder ACME_EMAIL" \
+  bash -c 'source scripts/lib/vps-common.sh && vps_validate_production_env_file "'"$WORK/placeholder-acme.env"'"'
+
+python3 - "$WORK/ok.env" "$WORK/no-auth-url.env" <<'PY'
+from pathlib import Path
+import sys
+src, dest = Path(sys.argv[1]), Path(sys.argv[2])
+lines = [line for line in src.read_text().splitlines() if not line.startswith("AUTH_URL=")]
+dest.write_text("\n".join(lines) + "\n")
+PY
+assert_fail "env rejects missing AUTH_URL" \
+  bash -c 'source scripts/lib/vps-common.sh && vps_validate_production_env_file "'"$WORK/no-auth-url.env"'"'
+
+python3 - "$WORK/ok.env" "$WORK/app-auth-url.env" <<'PY'
+from pathlib import Path
+import sys
+src, dest = Path(sys.argv[1]), Path(sys.argv[2])
+lines = []
+for line in src.read_text().splitlines():
+    if line.startswith("AUTH_URL="):
+        lines.append("AUTH_URL=https://probe.example.test/app")
+    else:
+        lines.append(line)
+dest.write_text("\n".join(lines) + "\n")
+PY
+assert_fail "env rejects AUTH_URL with /app" \
+  bash -c 'source scripts/lib/vps-common.sh && vps_validate_production_env_file "'"$WORK/app-auth-url.env"'"'
+
+python3 - "$WORK/ok.env" "$WORK/typo-domain.env" <<'PY'
+from pathlib import Path
+import sys
+src, dest = Path(sys.argv[1]), Path(sys.argv[2])
+text = src.read_text().replace("probe.example.test", "24dom-po-polockam.ru")
+dest.write_text(text)
+PY
+assert_fail "env rejects misspelled POLKA domain" \
+  bash -c 'source scripts/lib/vps-common.sh && vps_validate_production_env_file "'"$WORK/typo-domain.env"'"'
 
 rotate_dir="$WORK/rotate-backups"
 mkdir -p "$rotate_dir"

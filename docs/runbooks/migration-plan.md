@@ -5,7 +5,7 @@ Production-миграции этим заданием не запускалис�
 ## Текущая схема
 
 Провайдер: PostgreSQL. Lockfile: `prisma/migrations/migration_lock.toml`.  
-Локально на тестовой БД: `npx prisma migrate status` — 17 миграций, schema up to date.  
+В репозитории 25 каталогов миграций. `migrate deploy` на чистой staging-базе применяет все 25.  
 `prisma migrate diff --from-migrations prisma/migrations --to-schema-datamodel prisma/schema.prisma` (отдельная shadow-БД) — различий нет.
 
 ## Порядок (уже применённые, только вперёд)
@@ -27,12 +27,20 @@ Production-миграции этим заданием не запускалис�
 15. `20261116010000_shop_products`
 16. `20261118190000_post_platform_variants`
 17. `20261123220000_post_requires_manual_check`
+18. `20261125220000_user_session_version`
+19. `20261126000000_ai_overage_settlement`
+20. `20261207120000_add_media_cleanup_job`
+21. `20261213170000_media_cleanup_manual_review_status`
+22. `20261213200000_media_cleanup_delete_fence`
+23. `20261215220000_project_isolation_scope`
+24. `20261219120000_multi_platform_studio`
+25. `20261219200000_platform_draft_job_project_fk`
 
 Разрушительных `DROP TABLE` для billing-таблиц нет. Коммерческие сценарии отключены в коде; таблицы остаются.
 
 ## Совместимость с данными
 
-Новые миграции в этом PR не добавлялись. `migrate deploy` на пустой probe-БД проходит и оставляет `Plan`. Существующие кабинеты: `UsageRecord` и `WorkspaceAiConnection` нужны живому AI-учёту; billing-строки могут быть пустыми после отключения регистрации от Plan.
+`migrate deploy` на пустой probe-БД проходит и оставляет `Plan`. На staging применялись все 25 миграций. Существующие кабинеты: `UsageRecord` и `WorkspaceAiConnection` нужны живому AI-учёту; billing-строки могут быть пустыми после отключения регистрации от Plan.
 
 Потенциально опасно в будущем: любое `DROP` / `ALTER … NOT NULL` без default / смена enum. Такие изменения требуют отдельного решения владельца, backup и сценария B.
 

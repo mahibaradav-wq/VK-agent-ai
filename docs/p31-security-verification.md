@@ -2,7 +2,7 @@
 
 ## Подтверждено
 
-- Staging env отвергает `.env.production`, live publish, платный AI, старый домен и чужую базу.
+- Staging env отвергает `.env.production`, live publish, платный AI, production-домен `24dom-po-polochkam.ru` и чужую базу.
 - App и worker требуют `POLKA_STAGING=true`, отдельные `AUTH_SECRET` и `TOKEN_ENCRYPTION_KEY`, базу `polka_staging`.
 - Production Compose не содержит `POLKA_STAGING`.
 - PostgreSQL и Redis staging не публикуются на хост.

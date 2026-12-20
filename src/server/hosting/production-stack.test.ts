@@ -114,6 +114,11 @@ describe("production hosting stack", () => {
     expect(envExample).toContain("SITE_DOMAIN=");
     expect(envExample).toContain("AUTH_SECRET=");
     expect(envExample).toContain("POSTGRES_PASSWORD=");
+    expect(envExample).toContain("ACME_EMAIL=");
+    expect(commonScript).toContain("ACME_EMAIL");
+    expect(commonScript).toContain("AUTH_URL must match NEXT_PUBLIC_SITE_URL");
+    const stagingCommon = read("scripts/lib/staging-common.sh");
+    expect(stagingCommon).toContain("24dom-po-polochkam.ru");
     expect(envExample).toMatch(/# AUTH_DEV_MAILBOX=/);
     expect(envExample).toMatch(/# AI_MONTHLY_HARD_LIMIT=/);
     expect(envExample).not.toMatch(/^AUTH_DEV_MAILBOX=true$/m);
@@ -127,6 +132,8 @@ describe("production hosting stack", () => {
     expect(deploy).toContain("SITE_DOMAIN");
     expect(deploy).toContain("A-запись");
     expect(deploy).toContain("bash scripts/vps-up.sh");
+    expect(deploy).toContain("24dom-po-polochkam.ru");
+    expect(deploy).not.toContain("ssh-ed25519");
     expect(deploy).not.toMatch(/успешно задеплоено на Vercel/i);
   });
 
