@@ -8,7 +8,13 @@ import { Container } from "@/components/ui/container";
 import { createPageMetadata } from "@/lib/metadata";
 import { mailboxActionUrl, mailboxToken } from "@/lib/mailbox-url";
 import { confirmMailboxEmail } from "@/modules/auth/actions";
-import { countAutomatedDevMail, isDevMailboxEnabled, listDevMail } from "@/server/mail/dev-mailbox";
+import {
+  DEV_MAILBOX_PAGE_SIZE,
+  countAutomatedDevMail,
+  countDevMail,
+  isDevMailboxEnabled,
+  listDevMail,
+} from "@/server/mail/dev-mailbox";
 
 export const metadata = createPageMetadata({
   title: "Локальный почтовый стенд",
@@ -42,9 +48,13 @@ export default async function DevMailboxPage({
   const params = await searchParams;
   const showAll = params.all === "1";
   const enabled = isDevMailboxEnabled();
-  const [rawMessages, automatedCount] = enabled
-    ? await Promise.all([listDevMail({ includeAutomated: showAll }), countAutomatedDevMail()])
-    : [[], 0];
+  const [rawMessages, automatedCount, totalCount] = enabled
+    ? await Promise.all([
+        listDevMail({ includeAutomated: showAll }),
+        countAutomatedDevMail(),
+        countDevMail({ includeAutomated: showAll }),
+      ])
+    : [[], 0, 0];
   const messages = [...rawMessages].sort((left, right) => {
     const rank = kindRank(left.kind) - kindRank(right.kind);
     if (rank !== 0) {
@@ -82,6 +92,12 @@ export default async function DevMailboxPage({
             <Link href="/dev/mailbox" className="font-semibold underline">
               Скрыть тесты
             </Link>
+          </StatusBanner>
+        ) : null}
+        {enabled && totalCount > DEV_MAILBOX_PAGE_SIZE ? (
+          <StatusBanner tone="info">
+            Показаны последние {DEV_MAILBOX_PAGE_SIZE} писем из {totalCount}. Более старые письма остаются в базе, но на
+            этой странице не выводятся.
           </StatusBanner>
         ) : null}
         {enabled && messages.length === 0 ? (

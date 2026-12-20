@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { registerVerifyAndLogin } from "./helpers";
+import { fillCreateProjectName, registerVerifyAndLogin } from "./helpers";
 
 test.describe("P2.9 multi-user and security acceptance", () => {
   test("unauthenticated routes and APIs stay closed", async ({ page, request }) => {
@@ -23,7 +23,7 @@ test.describe("P2.9 multi-user and security acceptance", () => {
 
     await registerVerifyAndLogin(owner, "p29.owner");
     await owner.goto("/app");
-    await owner.locator('input[name="name"]').fill("P2.9 Owner Project");
+    await fillCreateProjectName(owner, "P2.9 Owner Project");
     await owner.getByRole("button", { name: "Создать проект" }).click();
     await expect(owner.getByRole("heading", { name: "P2.9 Owner Project" })).toBeVisible({ timeout: 15_000 });
     await owner.goto("/app/multi-studio");

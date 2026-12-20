@@ -17,13 +17,23 @@ export async function storeDevMail(input: {
   });
 }
 
+export const DEV_MAILBOX_PAGE_SIZE = 200;
+
 export async function listDevMail(options?: { includeAutomated?: boolean }) {
   return prisma.devMailMessage.findMany({
     where: options?.includeAutomated
       ? undefined
       : { NOT: { to: { endsWith: `@${AUTOMATED_MAILBOX_DOMAIN}` } } },
     orderBy: { createdAt: "desc" },
-    take: 50,
+    take: DEV_MAILBOX_PAGE_SIZE,
+  });
+}
+
+export async function countDevMail(options?: { includeAutomated?: boolean }) {
+  return prisma.devMailMessage.count({
+    where: options?.includeAutomated
+      ? undefined
+      : { NOT: { to: { endsWith: `@${AUTOMATED_MAILBOX_DOMAIN}` } } },
   });
 }
 

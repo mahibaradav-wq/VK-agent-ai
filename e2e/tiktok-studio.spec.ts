@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { registerVerifyAndLogin } from "./helpers";
+import { fillCreateProjectName, registerVerifyAndLogin } from "./helpers";
 
 function platformCard(page: Page, label: string) {
   return page
@@ -10,7 +10,7 @@ function platformCard(page: Page, label: string) {
 
 test("tiktok studio: script, metadata, save and reload", async ({ page }) => {
   await registerVerifyAndLogin(page, "e2e.tiktok");
-  await page.locator('input[name="name"]').fill("TikTok E2E");
+  await fillCreateProjectName(page, "TikTok E2E");
   await page.getByRole("button", { name: "Создать проект" }).click();
   await expect(page.getByRole("heading", { name: "TikTok E2E" })).toBeVisible({ timeout: 15_000 });
 

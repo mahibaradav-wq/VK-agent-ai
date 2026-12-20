@@ -3,6 +3,7 @@ import { PageHeader } from "@/components/marketing/page-header";
 import { StatusBanner } from "@/components/ui/status-banner";
 import { Container } from "@/components/ui/container";
 import { createPageMetadata } from "@/lib/metadata";
+import { isDevMailboxEnabled } from "@/server/mail/dev-mailbox";
 
 export const metadata = createPageMetadata({
   title: "Сброс пароля",
@@ -16,6 +17,7 @@ export default async function ResetPasswordPage({
   searchParams: Promise<{ token?: string }>;
 }) {
   const { token } = await searchParams;
+  const mailbox = isDevMailboxEnabled();
 
   return (
     <>
@@ -26,7 +28,11 @@ export default async function ResetPasswordPage({
       />
       <Container className="grid max-w-xl gap-6 pb-20">
         {!token ? (
-          <StatusBanner tone="warning">В ссылке нет токена. Откройте письмо из локального почтового стенда.</StatusBanner>
+          <StatusBanner tone="warning">
+            {mailbox
+              ? "В ссылке нет токена. Откройте письмо из локального почтового стенда."
+              : "В ссылке нет токена. Откройте ссылку из письма для сброса пароля."}
+          </StatusBanner>
         ) : (
           <ResetPasswordForm token={token} />
         )}

@@ -5,6 +5,7 @@ import { Container } from "@/components/ui/container";
 import { getAppContext } from "@/modules/access/app-context";
 import { createAiBalanceService, safeAiBalanceLabel } from "@/modules/ai/balance-service";
 import { cabinetBalanceHref, cabinetNav } from "@/modules/cabinet/nav";
+import { createStarterProjectIfMissing } from "@/modules/projects/project-service";
 import { prisma } from "@/server/db/prisma";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
@@ -15,7 +16,12 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     return children;
   }
 
-  const { activeMembership, activeProject } = await getAppContext(userId);
+  const initial = await getAppContext(userId);
+  let { activeMembership, activeProject } = initial;
+  if (activeMembership && initial.projects.length === 0) {
+    await createStarterProjectIfMissing(prisma, activeMembership.workspaceId, userId);
+    ({ activeMembership, activeProject } = await getAppContext(userId));
+  }
   const balanceLabel = activeMembership
     ? await safeAiBalanceLabel(() => createAiBalanceService(prisma).read(userId, activeMembership.workspaceId))
     : "API";
@@ -41,7 +47,14 @@ export default async function AppLayout({ children }: { children: React.ReactNod
               Все проекты
             </Link>
           </p>
-        ) : null}
+        ) : (
+          <p className="mb-4 text-sm text-ink/60">
+            Проект не выбран.{" "}
+            <Link href="/app" className="font-semibold text-brand-dark">
+              Выберите клуб
+            </Link>
+          </p>
+        )}
       </Container>
       {children}
     </>

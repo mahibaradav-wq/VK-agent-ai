@@ -3,7 +3,7 @@ import path from "node:path";
 
 import { expect, test, type Page } from "@playwright/test";
 
-import { registerVerifyAndLogin } from "./helpers";
+import { fillCreateProjectName, registerVerifyAndLogin } from "./helpers";
 
 const ARTIFACT_DIR = "/opt/cursor/artifacts";
 const PNG = path.join(process.cwd(), "e2e", "fixtures", "pixel.png");
@@ -34,7 +34,7 @@ async function shot(page: Page, name: string) {
 
 async function createProject(page: Page, name: string) {
   await page.goto("/app");
-  await page.locator('input[name="name"]').fill(name);
+  await fillCreateProjectName(page, name);
   await page.getByRole("button", { name: "Создать проект" }).click();
   await expect(page.getByRole("heading", { name })).toBeVisible({ timeout: 15_000 });
 }

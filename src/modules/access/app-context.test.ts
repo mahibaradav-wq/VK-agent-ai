@@ -74,4 +74,24 @@ describe("getAppContext project cookie", () => {
     const withValid = await getAppContext(user.id);
     expect(withValid.activeProject?.id).toBe(valid.id);
   });
+
+  it("auto-selects the only active project when the cookie is missing", async () => {
+    const address = email("ctx-single");
+    const registered = await auth.register(address, "password123");
+    expect(registered.ok).toBe(true);
+    const user = await prisma.user.findUniqueOrThrow({
+      where: { email: address },
+      include: { memberships: true },
+    });
+    const workspaceId = user.memberships[0]?.workspaceId ?? "";
+    const only = await prisma.project.findFirstOrThrow({ where: { workspaceId, archivedAt: null } });
+
+    cookieStore.values.clear();
+    cookieStore.deleted = [];
+    cookieStore.values.set(WORKSPACE_COOKIE, workspaceId);
+
+    const context = await getAppContext(user.id);
+    expect(context.projects).toHaveLength(1);
+    expect(context.activeProject?.id).toBe(only.id);
+  });
 });

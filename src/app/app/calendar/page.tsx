@@ -100,6 +100,12 @@ export default async function CalendarPage({
         description={`Время отображается в часовом поясе ${timezone}. В базе расписание хранится в UTC.`}
       />
       <Container className="grid gap-6 pb-20">
+        {!selectedProjectId ? (
+          <StatusBanner tone="warning">
+            Проект не выбран, поэтому календарь пустой. Откройте клуб на странице проектов — иначе расписание выглядит
+            так, будто публикаций нет.
+          </StatusBanner>
+        ) : null}
         <Card className="grid gap-4">
           <div className="flex flex-wrap gap-2">
             {calendarViews.map((item) => (

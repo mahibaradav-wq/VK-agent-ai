@@ -141,7 +141,11 @@ export function SocialAccountsBoard({
           </ul>
         </Card>
 
-        {canConnect ? (
+        {canConnect && !projectId ? (
+          <StatusBanner tone="warning">Выберите проект, чтобы подключить Telegram и ВКонтакте.</StatusBanner>
+        ) : null}
+
+        {canConnect && projectId ? (
           <>
             <Card>
               <h2 className="text-xl font-black text-ink">Подключить Telegram</h2>

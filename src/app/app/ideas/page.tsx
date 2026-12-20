@@ -70,7 +70,7 @@ export default async function IdeasPage() {
             ...item,
             lastFetchedAt: item.lastFetchedAt?.toISOString() ?? null,
           }))}
-          ideas={ideas.slice(0, 1).map((item) => ({
+          ideas={ideas.map((item) => ({
             ...item,
             createdAt: item.createdAt.toISOString(),
           }))}

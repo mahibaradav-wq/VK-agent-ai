@@ -1,5 +1,13 @@
 import { expect, type Page } from "@playwright/test";
 
+export async function fillCreateProjectName(page: Page, name: string) {
+  await page
+    .locator("form")
+    .filter({ has: page.getByRole("button", { name: "Создать проект" }) })
+    .locator('input[name="name"]')
+    .fill(name);
+}
+
 export async function registerVerifyAndLogin(page: Page, label = "e2e") {
   const email = `${label}.${Date.now()}.${Math.random().toString(16).slice(2)}@example.test`;
 

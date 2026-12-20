@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import path from "node:path";
 
-import { registerVerifyAndLogin } from "./helpers";
+import { fillCreateProjectName, registerVerifyAndLogin } from "./helpers";
 
 function platformCard(page: Page, label: string) {
   return page
@@ -14,7 +14,7 @@ const platforms = ["ВКонтакте", "Telegram", "Яндекс Дзен", "T
 test("P2.8 operator acceptance: five platforms, media, calendar, simulated queue", async ({ page }) => {
   test.setTimeout(120_000);
   await registerVerifyAndLogin(page, "e2e.p28");
-  await page.locator('input[name="name"]').fill("P2.8 Acceptance UI");
+  await fillCreateProjectName(page, "P2.8 Acceptance UI");
   await page.getByRole("button", { name: "Создать проект" }).click();
   await expect(page.getByRole("heading", { name: "P2.8 Acceptance UI" })).toBeVisible({ timeout: 15_000 });
 

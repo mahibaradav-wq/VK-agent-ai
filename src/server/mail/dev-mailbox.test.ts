@@ -1,6 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { countAutomatedDevMail, listDevMail, storeDevMail } from "@/server/mail/dev-mailbox";
+import {
+  DEV_MAILBOX_PAGE_SIZE,
+  countAutomatedDevMail,
+  countDevMail,
+  listDevMail,
+  storeDevMail,
+} from "@/server/mail/dev-mailbox";
 import { prisma } from "@/server/db/prisma";
 
 describe("dev mailbox listing", () => {
@@ -39,5 +45,13 @@ describe("dev mailbox listing", () => {
     expect(visible.some((message) => message.to === automated)).toBe(false);
     expect(all.some((message) => message.to === automated)).toBe(true);
     expect(hidden).toBeGreaterThan(0);
+  });
+
+  it("lists more than the old 50-message cap and reports the total", async () => {
+    expect(DEV_MAILBOX_PAGE_SIZE).toBeGreaterThan(50);
+    const listed = await listDevMail({ includeAutomated: true });
+    const total = await countDevMail({ includeAutomated: true });
+    expect(listed.length).toBeLessThanOrEqual(DEV_MAILBOX_PAGE_SIZE);
+    expect(total).toBeGreaterThanOrEqual(listed.length);
   });
 });

@@ -8,6 +8,7 @@ import { Container } from "@/components/ui/container";
 import { createPageMetadata } from "@/lib/metadata";
 import { isAutomatedMailboxAddress } from "@/lib/mailbox-url";
 import { confirmMailboxEmail, inspectEmailToken } from "@/modules/auth/actions";
+import { isDevMailboxEnabled } from "@/server/mail/dev-mailbox";
 
 export const metadata = createPageMetadata({
   title: "Подтверждение email",
@@ -21,6 +22,7 @@ export default async function VerifyEmailPage({
   searchParams: Promise<{ token?: string; confirmed?: string; email?: string; error?: string }>;
 }) {
   const params = await searchParams;
+  const mailbox = isDevMailboxEnabled();
   const confirmed = params.confirmed === "1" && Boolean(params.email);
   const inspected = !confirmed && params.token ? await inspectEmailToken(params.token) : null;
   const email = params.email || inspected?.email;
@@ -34,7 +36,9 @@ export default async function VerifyEmailPage({
     : inspected?.message ||
       (params.error === "1"
         ? "Не удалось подтвердить ссылку. Войдите или запросите новое письмо."
-        : "Откройте письмо из локального почтового стенда.");
+        : mailbox
+          ? "Откройте письмо из локального почтового стенда."
+          : "Откройте ссылку из письма подтверждения.");
 
   return (
     <>

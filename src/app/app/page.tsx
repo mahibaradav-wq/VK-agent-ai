@@ -8,7 +8,7 @@ import { createPageMetadata } from "@/lib/metadata";
 import { getAppContext } from "@/modules/access/app-context";
 import { hasPermission } from "@/modules/access/permissions";
 import { PERSONAL_ACTIVE_PROJECT_LIMIT } from "@/modules/cabinet/limits";
-import { archiveProject, createProject, restoreProject } from "@/modules/projects/actions";
+import { archiveProject, createProject, restoreProject, updateProject } from "@/modules/projects/actions";
 import { createProjectService, createStarterProjectIfMissing } from "@/modules/projects/project-service";
 import { selectProject } from "@/modules/workspaces/actions";
 import { prisma } from "@/server/db/prisma";
@@ -49,6 +49,7 @@ export default async function ProjectsHomePage() {
     : [[], []];
 
   const canCreate = activeMembership ? hasPermission(activeMembership.role, "project.create") : false;
+  const canUpdate = activeMembership ? hasPermission(activeMembership.role, "project.update") : false;
   const canArchive = activeMembership ? hasPermission(activeMembership.role, "project.archive") : false;
   const archived =
     activeMembership && canArchive
@@ -82,6 +83,19 @@ export default async function ProjectsHomePage() {
                   Постов: {stats?._count._all ?? 0}
                   {lastAt ? ` · последний ${lastAt.toLocaleString("ru-RU")}` : ""}
                 </p>
+                {activeMembership && canUpdate ? (
+                  <SetupForm
+                    action={updateProject}
+                    submitLabel="Сохранить название"
+                    fields={[
+                      { name: "workspaceId", label: "Workspace", type: "hidden", defaultValue: activeMembership.workspaceId },
+                      { name: "projectId", label: "Project", type: "hidden", defaultValue: project.id },
+                      { name: "description", label: "Description", type: "hidden", defaultValue: project.description ?? "" },
+                      { name: "name", label: "Название", required: true, defaultValue: project.name },
+                      { name: "color", label: "Цвет", defaultValue: project.color },
+                    ]}
+                  />
+                ) : null}
                 {activeMembership ? (
                   <div className="flex flex-wrap gap-3">
                     <form action={selectProject}>
