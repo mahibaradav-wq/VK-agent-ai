@@ -430,11 +430,19 @@ export function createPublishService(
       let heartbeatTimer: ReturnType<typeof setInterval> | undefined;
 
       try {
-      const processing = await db.publishJob.updateMany({
-        where: { id: jobId, status: "claimed", claimedBy: claimToken },
-        data: { status: "processing", claimedAt: now() },
+      const processing = await db.$transaction(async (tx) => {
+        const updated = await tx.publishJob.updateMany({
+          where: { id: jobId, status: "claimed", claimedBy: claimToken },
+          data: { status: "processing", claimedAt: now() },
+        });
+        if (updated.count !== 1) return false;
+        await tx.post.update({
+          where: { id: claimed.postId },
+          data: { status: "publishing" },
+        });
+        return true;
       });
-      if (processing.count !== 1) {
+      if (!processing) {
         return {
           skipped: true as const,
           job: await db.publishJob.findUnique({ where: { id: jobId }, include: jobInclude }),
@@ -450,11 +458,6 @@ export function createPublishService(
           });
       }, leaseHeartbeatMs);
       heartbeatTimer.unref?.();
-      await db.post.update({
-        where: { id: claimed.postId },
-        data: { status: "publishing" },
-      });
-
       const version =
         claimed.post.versions.find((item) => item.id === claimed.postVersionId) ?? currentVersion(claimed.post);
       if (!version) {
@@ -494,16 +497,24 @@ export function createPublishService(
       });
 
       for (const target of eligible) {
-        if (!(await renewClaim(jobId, claimToken))) {
+        const targetStarted = await db.$transaction(async (tx) => {
+          const renewed = await tx.publishJob.updateMany({
+            where: { id: jobId, status: "processing", claimedBy: claimToken },
+            data: { claimedAt: now() },
+          });
+          if (renewed.count !== 1) return false;
+          const updated = await tx.postTarget.updateMany({
+            where: { id: target.id, status: { in: ["queued", "failed", "publishing"] } },
+            data: { status: "publishing" },
+          });
+          return updated.count === 1;
+        });
+        if (!targetStarted) {
           return {
             skipped: true as const,
             job: await db.publishJob.findUnique({ where: { id: jobId }, include: jobInclude }),
           };
         }
-        await db.postTarget.update({
-          where: { id: target.id },
-          data: { status: "publishing" },
-        });
 
         const startedAt = now();
         let outcome: PublishOutcome;
@@ -536,61 +547,72 @@ export function createPublishService(
         }
         const finishedAt = now();
 
-        if (!(await renewClaim(jobId, claimToken))) {
+        const persisted = await db.$transaction(async (tx) => {
+          const renewed = await tx.publishJob.updateMany({
+            where: { id: jobId, status: "processing", claimedBy: claimToken },
+            data: { claimedAt: now() },
+          });
+          if (renewed.count !== 1) return false;
+
+          await tx.publishAttempt.upsert({
+            where: {
+              jobId_targetId_attemptNumber: {
+                jobId,
+                targetId: target.id,
+                attemptNumber,
+              },
+            },
+            create: {
+              jobId,
+              targetId: target.id,
+              platform: target.platform,
+              kind: outcome.kind,
+              attemptNumber,
+              errorCode: outcome.kind === "success" ? null : outcome.code,
+              errorMessage: outcome.kind === "success" ? null : outcome.message,
+              externalId: outcome.kind === "success" ? outcome.externalId : null,
+              startedAt,
+              finishedAt,
+            },
+            update: {
+              kind: outcome.kind,
+              errorCode: outcome.kind === "success" ? null : outcome.code,
+              errorMessage: outcome.kind === "success" ? null : outcome.message,
+              externalId: outcome.kind === "success" ? outcome.externalId : null,
+              startedAt,
+              finishedAt,
+            },
+          });
+
+          const targetUpdated = await tx.postTarget.updateMany({
+            where: { id: target.id, status: "publishing" },
+            data: {
+              status: statusFromKind(outcome.kind),
+              externalId: outcome.kind === "success" ? (outcome.externalId ?? target.externalId) : target.externalId,
+              lastError: outcome.kind === "success" ? null : `${outcome.code}: ${outcome.message}`,
+            },
+          });
+          if (targetUpdated.count !== 1) {
+            throw new Error("Потеряна аренда задания до сохранения результата публикации.");
+          }
+
+          await tx.auditLog.create({
+            data: {
+              action: "PUBLISH_ATTEMPT",
+              entityType: "post_target",
+              entityId: target.id,
+              actorId: claimed.createdById,
+              details: `${target.platform}:${outcome.kind}:${attemptNumber}`,
+            },
+          });
+          return true;
+        });
+        if (!persisted) {
           return {
             skipped: true as const,
             job: await db.publishJob.findUnique({ where: { id: jobId }, include: jobInclude }),
           };
         }
-
-        await db.publishAttempt.upsert({
-          where: {
-            jobId_targetId_attemptNumber: {
-              jobId,
-              targetId: target.id,
-              attemptNumber,
-            },
-          },
-          create: {
-            jobId,
-            targetId: target.id,
-            platform: target.platform,
-            kind: outcome.kind,
-            attemptNumber,
-            errorCode: outcome.kind === "success" ? null : outcome.code,
-            errorMessage: outcome.kind === "success" ? null : outcome.message,
-            externalId: outcome.kind === "success" ? outcome.externalId : null,
-            startedAt,
-            finishedAt,
-          },
-          update: {
-            kind: outcome.kind,
-            errorCode: outcome.kind === "success" ? null : outcome.code,
-            errorMessage: outcome.kind === "success" ? null : outcome.message,
-            externalId: outcome.kind === "success" ? outcome.externalId : null,
-            startedAt,
-            finishedAt,
-          },
-        });
-
-        await db.postTarget.update({
-          where: { id: target.id },
-          data: {
-            status: statusFromKind(outcome.kind),
-            externalId: outcome.kind === "success" ? (outcome.externalId ?? target.externalId) : target.externalId,
-            lastError: outcome.kind === "success" ? null : `${outcome.code}: ${outcome.message}`,
-          },
-        });
-
-        await db.auditLog.create({
-          data: {
-            action: "PUBLISH_ATTEMPT",
-            entityType: "post_target",
-            entityId: target.id,
-            actorId: claimed.createdById,
-            details: `${target.platform}:${outcome.kind}:${attemptNumber}`,
-          },
-        });
       }
 
       const post = await db.post.findUniqueOrThrow({
