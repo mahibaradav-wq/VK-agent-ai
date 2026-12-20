@@ -458,16 +458,23 @@ export function createPublishService(
       const version =
         claimed.post.versions.find((item) => item.id === claimed.postVersionId) ?? currentVersion(claimed.post);
       if (!version) {
-        await db.publishJob.update({
-          where: { id: jobId },
-          data: { status: "failed", lastError: "Нет версии публикации для отправки." },
+        const finalized = await db.publishJob.updateMany({
+          where: { id: jobId, status: "processing", claimedBy: claimToken },
+          data: {
+            status: "failed",
+            claimedAt: null,
+            claimedBy: null,
+            lastError: "Нет версии публикации для отправки.",
+          },
         });
-        await db.post.update({
-          where: { id: claimed.postId },
-          data: { status: "failed" },
-        });
+        if (finalized.count === 1) {
+          await db.post.update({
+            where: { id: claimed.postId },
+            data: { status: "failed" },
+          });
+        }
         return {
-          skipped: false as const,
+          skipped: finalized.count !== 1,
           job: await db.publishJob.findUnique({ where: { id: jobId }, include: jobInclude }),
         };
       }
@@ -487,6 +494,12 @@ export function createPublishService(
       });
 
       for (const target of eligible) {
+        if (!(await renewClaim(jobId, claimToken))) {
+          return {
+            skipped: true as const,
+            job: await db.publishJob.findUnique({ where: { id: jobId }, include: jobInclude }),
+          };
+        }
         await db.postTarget.update({
           where: { id: target.id },
           data: { status: "publishing" },
@@ -609,10 +622,6 @@ export function createPublishService(
           where: { id: { in: temporaryIds } },
           data: { status: "queued" },
         });
-        await db.post.update({
-          where: { id: post.id },
-          data: { status: "queued" },
-        });
         try {
           await queue.addPublishJob(jobId, nextBackoffMs(claimed.attemptCount, backoff));
         } catch (error) {
@@ -624,18 +633,12 @@ export function createPublishService(
       } else if (hasUnknown) {
         jobStatus = "requires_manual_check";
         lastError = "Неопределённый результат публикации. Повторная отправка заблокирована.";
-        await db.post.update({ where: { id: post.id }, data: { status: postStatus } });
       } else {
         jobStatus = "failed";
         lastError = post.targets
           .filter((target) => target.lastError && target.status !== "cancelled")
           .map((target) => `${target.platform}: ${target.lastError}`)
           .join("; ");
-        await db.post.update({ where: { id: post.id }, data: { status: postStatus } });
-      }
-
-      if (jobStatus === "completed") {
-        await db.post.update({ where: { id: post.id }, data: { status: "published" } });
       }
 
       if (!(await renewClaim(jobId, claimToken))) {
@@ -654,6 +657,12 @@ export function createPublishService(
           job: await db.publishJob.findUnique({ where: { id: jobId }, include: jobInclude }),
         };
       }
+      await db.post.update({
+        where: { id: post.id },
+        data: {
+          status: jobStatus === "completed" ? "published" : jobStatus === "pending" ? "queued" : postStatus,
+        },
+      });
 
       if (jobStatus === "completed" || jobStatus === "failed" || jobStatus === "requires_manual_check") {
         const owners = await db.workspaceMember.findMany({
