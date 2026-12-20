@@ -65,7 +65,7 @@ test("two projects without a cookie ask to choose a club instead of showing empt
   await context.addCookies(cookies.filter((cookie) => cookie.name !== "polka-project-id"));
 
   await page.goto("/app/calendar");
-  await expect(page.getByText("Проект не выбран")).toBeVisible();
+  await expect(page.getByText("Проект не выбран. Выберите клуб")).toBeVisible();
   await expect(page.getByText(/Проект не выбран, поэтому календарь пустой/)).toBeVisible();
 
   await page.goto("/app/connections");

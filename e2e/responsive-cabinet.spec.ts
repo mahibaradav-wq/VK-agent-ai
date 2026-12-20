@@ -15,8 +15,12 @@ for (const viewport of viewports) {
     await expect(page.getByRole("button", { name: "Войти" })).toBeVisible();
     await registerVerifyAndLogin(page, `p24.${viewport.name}`);
     await expect(page.getByRole("navigation", { name: "Кабинет" })).toBeVisible();
-    await expect(page.getByRole("link", { name: "Проекты" })).toBeVisible();
-    await page.goto("/app/calendar");
-    await expect(page.getByText("Календарь").first()).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "Кабинет" }).getByRole("link", { name: "Проекты", exact: true })).toBeVisible();
+    await expect(page.getByText("Сейчас:")).toBeVisible();
+    for (const path of ["/app/calendar", "/app/studio", "/app/multi-studio", "/app/ideas", "/app/products", "/app/connections"]) {
+      await page.goto(path);
+      await expect(page.getByRole("navigation", { name: "Кабинет" })).toBeVisible();
+      await expect(page.getByText("Сейчас:")).toBeVisible();
+    }
   });
 }
