@@ -1,0 +1,61 @@
+name: Publish lease verification CI
+
+on:
+  push:
+    branches:
+      - fix/publish-worker-lease-safety-20261220
+
+concurrency:
+  group: publish-lease-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: Typecheck, lint, tests and build
+    runs-on: ubuntu-22.04
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: polka
+          POSTGRES_PASSWORD: polka_ci_password
+          POSTGRES_DB: polka_social_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U polka -d polka_social_ci"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://polka:polka_ci_password@localhost:5432/polka_social_ci
+      AUTH_SECRET: ci-only-secret-not-for-production-32-chars
+      AUTH_DEV_MAILBOX: "true"
+      AUTH_ALLOW_PUBLIC_REGISTRATION: "true"
+      STORAGE_DRIVER: local
+      LOCAL_STORAGE_DIR: ./data/media
+      CI: "true"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Install system test dependencies
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg postgresql-client
+      - name: Install dependencies
+        run: npm ci
+      - name: Validate Prisma schema
+        run: npx prisma validate
+      - name: Generate Prisma client
+        run: npx prisma generate
+      - name: Apply migrations to isolated CI database
+        run: npx prisma migrate deploy
+      - name: TypeScript
+        run: npm run typecheck
+      - name: ESLint
+        run: npm run lint
+      - name: Unit and integration tests
+        run: npm test
+      - name: Production build
+        run: npm run build
