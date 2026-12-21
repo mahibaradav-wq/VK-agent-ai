@@ -477,7 +477,7 @@ describe("publishing queue", () => {
     await prisma.postTarget.updateMany({ where: { postId: post.id }, data: { status: "publishing" } });
 
     const later = new Date("2026-10-14T12:05:00.000Z");
-    const results = await publishing.processDueJobs("worker-recover", later);
+    const results = await publishing.processDueJobs("worker-recover", later, owner.workspaceId);
     const storedJob = await prisma.publishJob.findUniqueOrThrow({ where: { id: job.id } });
     const storedPost = await prisma.post.findUniqueOrThrow({
       where: { id: post.id },
@@ -509,7 +509,7 @@ describe("publishing queue", () => {
       },
     });
 
-    const results = await publishing.processDueJobs("worker-recover-claimed", new Date("2026-10-14T12:05:00.000Z"));
+    const results = await publishing.processDueJobs("worker-recover-claimed", new Date("2026-10-14T12:05:00.000Z"), owner.workspaceId);
     expect(results.some((item) => !item.skipped)).toBe(true);
     expect(vk.calls).toBe(1);
     expect((await prisma.publishJob.findUniqueOrThrow({ where: { id: job.id } })).status).toBe("completed");
@@ -545,7 +545,7 @@ describe("publishing queue", () => {
     await started;
     const claimed = await prisma.publishJob.findUniqueOrThrow({ where: { id: job.id } });
     const later = new Date((claimed.claimedAt?.getTime() ?? Date.now()) + 120_001);
-    await publishing.processDueJobs("worker-recovery", later);
+    await publishing.processDueJobs("worker-recovery", later, owner.workspaceId);
     expect((await prisma.publishJob.findUniqueOrThrow({ where: { id: job.id } })).status).toBe("requires_manual_check");
     finishPublish();
     const result = await processing;
