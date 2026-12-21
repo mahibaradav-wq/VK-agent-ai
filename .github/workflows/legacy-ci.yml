@@ -6,7 +6,7 @@ on:
       - fix/publish-worker-lease-safety-20261220
   push:
     branches:
-      - fix/publish-worker-lease-safety-20261220
+      - fix/quality-gates-20261222
 
 concurrency:
   group: legacy-ci-${{ github.workflow }}-${{ github.ref }}
