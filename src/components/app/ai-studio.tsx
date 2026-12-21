@@ -15,14 +15,12 @@ const idle: AiFormState = { status: "idle", message: "" };
 
 function BriefFields({
   defaultPrompt = "",
-  defaultPlatform = "",
   textareaId,
   highlight = false,
   selected,
   onToggle,
 }: {
   defaultPrompt?: string;
-  defaultPlatform?: string;
   textareaId?: string;
   highlight?: boolean;
   selected: string[];
@@ -213,7 +211,6 @@ export function AiStudio({
           {shopProductId ? <input type="hidden" name="shopProductId" value={shopProductId} /> : null}
           <BriefFields
             defaultPrompt={defaultPrompt}
-            defaultPlatform={defaultPlatform}
             textareaId="agent-brief"
             highlight={Boolean(defaultPrompt)}
             selected={selected}
