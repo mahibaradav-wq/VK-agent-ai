@@ -644,14 +644,6 @@ export function createPublishService(
           where: { id: { in: temporaryIds } },
           data: { status: "queued" },
         });
-        try {
-          await queue.addPublishJob(jobId, nextBackoffMs(claimed.attemptCount, backoff));
-        } catch (error) {
-          lastError =
-            error instanceof AccessError
-              ? `${lastError} ${error.message}`
-              : `${lastError} Диспетчер очереди недоступен.`;
-        }
       } else if (hasUnknown) {
         jobStatus = "requires_manual_check";
         lastError = "Неопределённый результат публикации. Повторная отправка заблокирована.";
@@ -685,6 +677,20 @@ export function createPublishService(
           status: jobStatus === "completed" ? "published" : jobStatus === "pending" ? "queued" : postStatus,
         },
       });
+
+      if (jobStatus === "pending") {
+        try {
+          await queue.addPublishJob(jobId, nextBackoffMs(claimed.attemptCount, backoff));
+        } catch (error) {
+          const queueError = error instanceof AccessError
+            ? error.message
+            : "Диспетчер очереди недоступен.";
+          await db.publishJob.updateMany({
+            where: { id: jobId, status: "pending", claimedBy: null },
+            data: { lastError: `${lastError} ${queueError}` },
+          });
+        }
+      }
 
       if (jobStatus === "completed" || jobStatus === "failed" || jobStatus === "requires_manual_check") {
         const owners = await db.workspaceMember.findMany({
