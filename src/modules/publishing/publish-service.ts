@@ -1020,6 +1020,12 @@ export function createPublishService(
           };
         }
         if (await stopArchivedProjectJob(jobId)) break;
+        if (!(await renewClaim())) {
+          return {
+            skipped: true as const,
+            job: await db.publishJob.findUnique({ where: { id: jobId }, include: jobInclude }),
+          };
+        }
 
         const startedAt = now();
         let outcome: PublishOutcome;
