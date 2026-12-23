@@ -34,7 +34,9 @@
 | GitHub CI Test на PR #85 `0725817` | **success**, [run 51438173536](https://github.com/mahibaradav-wq/VK-agent-ai/actions/runs/51438173536) |
 | GitHub VPS readiness на PR #85 `0725817` | **success**, [run 51438173390](https://github.com/mahibaradav-wq/VK-agent-ai/actions/runs/51438173390) |
 | VPS readiness на push в `main` | Не запускается: workflow только `pull_request` и `workflow_dispatch` |
-| Открытые PR после закрытия устаревших | Нет |
+| Открытые PR | [#86](https://github.com/mahibaradav-wq/VK-agent-ai/pull/86) — docs PR с этим отчётом, не влит. Устаревшие #78–#80 и #82–#84 закрыты. |
+| GitHub CI Test на PR #86 `67eaca9` | **success**, [run 51445184415](https://github.com/mahibaradav-wq/VK-agent-ai/actions/runs/51445184415) |
+| GitHub VPS readiness на PR #86 `67eaca9` | **success**, [run 51445184505](https://github.com/mahibaradav-wq/VK-agent-ai/actions/runs/51445184505) |
 
 ### Решения по PR
 
@@ -245,8 +247,9 @@ Playwright 39 тестов прошли на локальном стенде `62
 
 - `HEAD` = `origin/main` = `621ff76a6bb7129e04b621da8e4191a5cf5c4075`
 - Lease fencing, unknown-outcome parking и paid AI gate присутствуют
-- Открытых PR нет
-- GitHub CI Test на этом SHA: success
+- Открыт docs PR [#86](https://github.com/mahibaradav-wq/VK-agent-ai/pull/86); файл отчёта ещё не на `main`
+- GitHub CI Test на `main` `621ff76`: success
+- GitHub Test и VPS readiness на PR #86 head `67eaca9`: success
 - Production VPS, DNS, firewall, backup restore на живом сервере: не проверялись
 
 ---
@@ -257,7 +260,7 @@ Playwright 39 тестов прошли на локальном стенде `62
 2. Отдельно решить `npm audit` findings без слепого `--force`.
 3. Production deploy, SSH, секреты, DNS, живые VK/Telegram, почта и платежи — только после явного подтверждения.
 4. Проверить, что на production выключен `AUTH_DEV_MAILBOX`.
-5. Этот completion report нужно влить в `main` отдельным docs PR: на момент проверки файла ещё не было в `621ff76`.
+5. Влить docs PR [#86](https://github.com/mahibaradav-wq/VK-agent-ai/pull/86), чтобы `docs/PROJECT_COMPLETION_REPORT.md` появился на `main`. На проверенном `main` `621ff76` этого файла ещё нет. Merge этого PR в данной сессии не выполнялся.
 
 ---
 
