@@ -47,12 +47,21 @@ async function registerOwner(label: string) {
 }
 
 describe("AI provider connection", () => {
+  const previousLive = process.env.AI_LIVE_ENABLED;
+  const previousLimit = process.env.AI_MONTHLY_HARD_LIMIT;
+
   beforeAll(async () => {
     process.env.TOKEN_ENCRYPTION_KEY = "stage-ai-provider-tests";
+    process.env.AI_LIVE_ENABLED = "true";
+    process.env.AI_MONTHLY_HARD_LIMIT = "1000";
     await prisma.$connect();
   });
 
   afterAll(async () => {
+    if (previousLive === undefined) delete process.env.AI_LIVE_ENABLED;
+    else process.env.AI_LIVE_ENABLED = previousLive;
+    if (previousLimit === undefined) delete process.env.AI_MONTHLY_HARD_LIMIT;
+    else process.env.AI_MONTHLY_HARD_LIMIT = previousLimit;
     await prisma.$disconnect();
   });
 

@@ -122,12 +122,20 @@ function countingProvider(options?: {
 describe("AI usage accounting", () => {
   let storageDir = "";
 
+  const previousLive = process.env.AI_LIVE_ENABLED;
+  const previousLimit = process.env.AI_MONTHLY_HARD_LIMIT;
+
   beforeAll(async () => {
     storageDir = await mkdtemp(path.join(os.tmpdir(), "polka-ai-usage-"));
+    process.env.AI_LIVE_ENABLED = "true";
+    process.env.AI_MONTHLY_HARD_LIMIT = "1000";
   });
 
   afterAll(async () => {
-    // temp dir cleaned by OS
+    if (previousLive === undefined) delete process.env.AI_LIVE_ENABLED;
+    else process.env.AI_LIVE_ENABLED = previousLive;
+    if (previousLimit === undefined) delete process.env.AI_MONTHLY_HARD_LIMIT;
+    else process.env.AI_MONTHLY_HARD_LIMIT = previousLimit;
   });
 
   it("1) text generate reserves matching billed chat calls", async () => {
@@ -462,9 +470,20 @@ describe("AI usage accounting", () => {
 
 describe("AI fallback reservation gate", () => {
   let storageDir = "";
+  const previousLive = process.env.AI_LIVE_ENABLED;
+  const previousLimit = process.env.AI_MONTHLY_HARD_LIMIT;
 
   beforeAll(async () => {
     storageDir = await mkdtemp(path.join(os.tmpdir(), "polka-ai-fallback-"));
+    process.env.AI_LIVE_ENABLED = "true";
+    process.env.AI_MONTHLY_HARD_LIMIT = "1000";
+  });
+
+  afterAll(async () => {
+    if (previousLive === undefined) delete process.env.AI_LIVE_ENABLED;
+    else process.env.AI_LIVE_ENABLED = previousLive;
+    if (previousLimit === undefined) delete process.env.AI_MONTHLY_HARD_LIMIT;
+    else process.env.AI_MONTHLY_HARD_LIMIT = previousLimit;
   });
 
   function dualProviders(options?: { firstPaid?: number; backupPaid?: number; backupFail?: boolean }) {

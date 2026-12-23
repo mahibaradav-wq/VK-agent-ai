@@ -229,12 +229,21 @@ export function createPublishService(
   }
 
 
-  async function stopArchivedProjectJob(jobId: string) {
+  async function stopArchivedProjectJob(jobId: string, claimToken?: string) {
     const job = await db.publishJob.findUnique({ where: { id: jobId }, include: jobInclude });
-    if (!job?.post.project.archivedAt) return false;
+    if (!job?.post.project.archivedAt) return "continue" as const;
 
     const reason = "Проект архивирован. Публикация остановлена; проверьте внешние площадки вручную, если отправка уже начиналась.";
-    await db.$transaction(async (tx) => {
+    const stopped = await db.$transaction(async (tx) => {
+      if (claimToken) {
+        const owned = await tx.publishJob.updateMany({
+          where: { id: job.id, claimedBy: claimToken, status: { in: ["claimed", "processing"] } },
+          data: { claimedAt: now() },
+        });
+        if (owned.count !== 1) {
+          return false;
+        }
+      }
       const targets = await tx.postTarget.findMany({ where: { postId: job.postId }, select: { status: true } });
       const hasInFlight = targets.some((target) => target.status === "publishing");
       await tx.postTarget.updateMany({
@@ -261,8 +270,10 @@ export function createPublishService(
         : postStatus === "published"
           ? "completed"
           : "failed";
-      await tx.publishJob.updateMany({
-        where: { id: job.id, status: { in: ["pending", "claimed", "processing"] } },
+      const finalized = await tx.publishJob.updateMany({
+        where: claimToken
+          ? { id: job.id, claimedBy: claimToken, status: { in: ["claimed", "processing"] } }
+          : { id: job.id, status: { in: ["pending", "claimed", "processing"] } },
         data: {
           status: jobStatus,
           nextAttemptAt: null,
@@ -271,8 +282,12 @@ export function createPublishService(
           lastError: reason,
         },
       });
+      return finalized.count === 1;
     });
-    return true;
+    if (!stopped) {
+      return claimToken ? ("lost_lease" as const) : ("continue" as const);
+    }
+    return "stopped" as const;
   }
 
   async function dispatch(jobId: string, delayMs = 0) {
@@ -959,7 +974,14 @@ export function createPublishService(
       }, leaseHeartbeatMs);
       heartbeatTimer.unref?.();
 
-      if (await stopArchivedProjectJob(jobId)) {
+      const archivedBeforeSend = await stopArchivedProjectJob(jobId, claimToken);
+      if (archivedBeforeSend === "lost_lease") {
+        return {
+          skipped: true as const,
+          job: await db.publishJob.findUnique({ where: { id: jobId }, include: jobInclude }),
+        };
+      }
+      if (archivedBeforeSend === "stopped") {
         return {
           skipped: false as const,
           job: await db.publishJob.findUnique({ where: { id: jobId }, include: jobInclude }),
@@ -1000,7 +1022,14 @@ export function createPublishService(
       );
 
       for (const target of eligible) {
-        if (await stopArchivedProjectJob(jobId)) break;
+        const archivedBeforeTarget = await stopArchivedProjectJob(jobId, claimToken);
+        if (archivedBeforeTarget === "lost_lease") {
+          return {
+            skipped: true as const,
+            job: await db.publishJob.findUnique({ where: { id: jobId }, include: jobInclude }),
+          };
+        }
+        if (archivedBeforeTarget === "stopped") break;
         const targetStarted = await db.$transaction(async (tx) => {
           const renewed = await tx.publishJob.updateMany({
             where: { id: jobId, status: "processing", claimedBy: claimToken },
@@ -1019,7 +1048,14 @@ export function createPublishService(
             job: await db.publishJob.findUnique({ where: { id: jobId }, include: jobInclude }),
           };
         }
-        if (await stopArchivedProjectJob(jobId)) break;
+        const archivedAfterTarget = await stopArchivedProjectJob(jobId, claimToken);
+        if (archivedAfterTarget === "lost_lease") {
+          return {
+            skipped: true as const,
+            job: await db.publishJob.findUnique({ where: { id: jobId }, include: jobInclude }),
+          };
+        }
+        if (archivedAfterTarget === "stopped") break;
         if (!(await renewClaim())) {
           return {
             skipped: true as const,

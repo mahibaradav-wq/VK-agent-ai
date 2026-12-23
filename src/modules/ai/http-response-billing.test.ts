@@ -2,7 +2,7 @@ import { mkdtemp } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { AccessError } from "@/modules/access/permissions";
 import { createAiService } from "@/modules/ai/ai-service";
@@ -344,8 +344,13 @@ describe("PR67 integration through createAiService (test DB)", () => {
   const projects = createProjectService(prisma);
   let storageDir = "";
 
+  const previousLive = process.env.AI_LIVE_ENABLED;
+  const previousLimit = process.env.AI_MONTHLY_HARD_LIMIT;
+
   beforeAll(async () => {
     storageDir = await mkdtemp(path.join(os.tmpdir(), "polka-pr67-"));
+    process.env.AI_LIVE_ENABLED = "true";
+    process.env.AI_MONTHLY_HARD_LIMIT = "1000";
   });
 
   async function owner(label: string) {
@@ -457,6 +462,13 @@ describe("PR67 integration through createAiService (test DB)", () => {
     expect(openaiFetch.calls.chat).toBe(1);
     expect(backupFetch.calls.chat).toBe(1);
     expect((await ai.usage(o.userId, o.workspaceId)).used).toBe(2);
+  });
+
+  afterAll(() => {
+    if (previousLive === undefined) delete process.env.AI_LIVE_ENABLED;
+    else process.env.AI_LIVE_ENABLED = previousLive;
+    if (previousLimit === undefined) delete process.env.AI_MONTHLY_HARD_LIMIT;
+    else process.env.AI_MONTHLY_HARD_LIMIT = previousLimit;
   });
 });
 

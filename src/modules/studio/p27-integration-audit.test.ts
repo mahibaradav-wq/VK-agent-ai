@@ -89,6 +89,36 @@ describe("P2.7 integration audit regressions", () => {
     expect(await prisma.platformDraftPublishJob.count({ where: { draftId: vk.id } })).toBe(1);
   });
 
+  it("parks an unknown draft outcome for manual check and blocks automatic retry", async () => {
+    const owner = await registerOwner("unknown");
+    const adapters: DraftAdapterRegistry = {
+      get(platform) {
+        return {
+          platform,
+          integrationMode: "simulated",
+          async publishDraft() {
+            return { kind: "unknown", code: "timeout", message: "площадка не ответила" };
+          },
+        };
+      },
+    };
+    const publish = createPlatformDraftPublishService(prisma, adapters);
+    const idea = await ideas.createIdea(owner.userId, owner.workspaceId, owner.projectId, {
+      title: "Неизвестно",
+      brief: "не ретраить",
+    });
+    const vk = idea.drafts.find((draft) => draft.platform === "vk")!;
+    const job = await publish.enqueue(owner.userId, owner.workspaceId, owner.projectId, vk.id);
+    const processed = await publish.processJob(job.id);
+    expect(processed?.status).toBe("requires_manual_check");
+    await expectAccess(
+      publish.enqueue(owner.userId, owner.workspaceId, owner.projectId, vk.id),
+      409,
+    );
+    const replay = await publish.processJob(job.id);
+    expect(replay?.status).toBe("requires_manual_check");
+  });
+
   it("claims a pending draft job once under concurrent processJob", async () => {
     const owner = await registerOwner("claim");
     let calls = 0;

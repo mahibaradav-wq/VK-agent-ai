@@ -741,6 +741,63 @@ describe("publishing queue", () => {
     expect(stored.targets[0]?.externalId).toBeNull();
   });
 
+  it("lets only one concurrent worker publish the same job", async () => {
+    const owner = await registerOwner("pub-concurrent-claim");
+    const post = await draftWithTargets(owner, ["vk"], "Гонка worker");
+    await approveCurrent(owner, post.id);
+    const vk = scripted("vk", [{ kind: "success", externalId: "once-only" }]);
+    const publishing = createPublishService(prisma, {
+      queue: createInlineQueue(),
+      adapters: createAdapterRegistry([vk]),
+    });
+    const job = await publishing.enqueue(owner.userId, owner.workspaceId, post.id);
+    const [first, second] = await Promise.all([
+      publishing.processJob(job.id, "worker-a"),
+      publishing.processJob(job.id, "worker-b"),
+    ]);
+    expect(vk.calls).toBe(1);
+    expect([first.skipped, second.skipped].filter(Boolean)).toHaveLength(1);
+    expect((await prisma.publishJob.findUniqueOrThrow({ where: { id: job.id } })).status).toBe("completed");
+    expect((await prisma.postTarget.findFirstOrThrow({ where: { postId: post.id } })).externalId).toBe("once-only");
+  });
+
+  it("does not let a worker that lost its lease overwrite a recovered manual-check result", async () => {
+    const owner = await registerOwner("pub-lost-lease-archive");
+    const post = await draftWithTargets(owner, ["vk"], "Потеря аренды");
+    await approveCurrent(owner, post.id);
+    let markStarted!: () => void;
+    let finishPublish!: () => void;
+    const started = new Promise<void>((resolve) => { markStarted = resolve; });
+    const gate = new Promise<void>((resolve) => { finishPublish = resolve; });
+    const vk: SocialAdapter = {
+      platform: "vk",
+      async publish() {
+        markStarted();
+        await gate;
+        return { kind: "success", externalId: "must-not-overwrite" };
+      },
+    };
+    const publishing = createPublishService(prisma, {
+      queue: createInlineQueue(),
+      adapters: createAdapterRegistry([vk]),
+      leaseHeartbeatMs: 60_000,
+    });
+    const job = await publishing.enqueue(owner.userId, owner.workspaceId, post.id);
+    const processing = publishing.processJob(job.id, "worker-lost-lease");
+    await started;
+    const claimed = await prisma.publishJob.findUniqueOrThrow({ where: { id: job.id } });
+    const later = new Date((claimed.claimedAt?.getTime() ?? Date.now()) + 120_001);
+    await publishing.processDueJobs("worker-recovery-lost", later, owner.workspaceId);
+    await projects.archive(owner.userId, owner.workspaceId, owner.projectId);
+    finishPublish();
+    const result = await processing;
+    const stored = await prisma.post.findUniqueOrThrow({ where: { id: post.id }, include: { targets: true } });
+    expect(result.skipped).toBe(true);
+    expect(stored.targets[0]?.status).toBe("requires_manual_check");
+    expect(stored.targets[0]?.externalId).toBeNull();
+    expect((await prisma.publishJob.findUniqueOrThrow({ where: { id: job.id } })).status).toBe("requires_manual_check");
+  });
+
   it("renews the processing lease while an external publish is still running", async () => {
     const owner = await registerOwner("pub-lease-heartbeat");
     const post = await draftWithTargets(owner, ["vk"], "Долгая отправка");

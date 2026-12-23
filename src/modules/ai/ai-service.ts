@@ -175,7 +175,8 @@ export function createAiService(
   const media = createMediaService(db, storageDriver);
   const connections = options?.connections ?? createAiConnectionService(db);
   const injected = options?.provider;
-  const skipPaidGate = Boolean(injected || options?.connections);
+  // Test doubles may inject a provider. Passing connections must not open paid calls.
+  const skipPaidGate = Boolean(injected);
   const monthlyLimit = options?.monthlyLimit ?? DEFAULT_MONTHLY_LIMIT;
   const now = options?.now ?? (() => new Date());
 
