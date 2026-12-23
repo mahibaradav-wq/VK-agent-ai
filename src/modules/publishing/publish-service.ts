@@ -331,7 +331,7 @@ export function createPublishService(
         });
         if (claimed.count !== 1) return false;
         await tx.postTarget.updateMany({
-          where: { postId: staleJob.postId, status: "publishing" },
+          where: { postId: staleJob.postId, status: { in: ["publishing", "queued"] } },
           data: {
             status: "requires_manual_check",
             lastError:
