@@ -9,13 +9,15 @@ import {
 import { createAccessService } from "@/modules/access/access-service";
 import type { DraftAdapterRegistry } from "@/server/social/draft-adapter-types";
 import { createDefaultDraftAdapters } from "@/server/social/create-draft-adapters";
+import type { PublishOutcome } from "@/server/social/types";
 
 function idempotencyKey(draftId: string, versionId: string) {
   return createHash("sha256").update(`${draftId}:${versionId}:platform-draft`).digest("hex");
 }
 
+const STALE_DRAFT_MS = 2 * 60 * 1000;
 const terminalJob: PublishJobStatus[] = ["completed", "failed", "requires_manual_check"];
-const retryableJob: PublishJobStatus[] = ["failed", "requires_manual_check"];
+const retryableJob: PublishJobStatus[] = ["failed"];
 
 function isUniqueConflict(error: unknown) {
   return Boolean(error && typeof error === "object" && "code" in error && error.code === "P2002");
@@ -24,8 +26,10 @@ function isUniqueConflict(error: unknown) {
 export function createPlatformDraftPublishService(
   db: PrismaClient,
   adapters: DraftAdapterRegistry = createDefaultDraftAdapters(),
+  options?: { now?: () => Date },
 ) {
   const access = createAccessService(db);
+  const now = options?.now ?? (() => new Date());
 
   async function loadDraftForPublish(workspaceId: string, projectId: string, draftId: string) {
     const draft = await db.platformDraft.findUnique({
@@ -43,17 +47,50 @@ export function createPlatformDraftPublishService(
     return { draft: draft!, version };
   }
 
+  async function parkStaleDraftJobs(filter: { jobId?: string; draftId?: string }) {
+    const staleBefore = new Date(now().getTime() - STALE_DRAFT_MS);
+    const stale = await db.platformDraftPublishJob.findMany({
+      where: {
+        ...(filter.jobId ? { id: filter.jobId } : {}),
+        ...(filter.draftId ? { draftId: filter.draftId } : {}),
+        status: "processing",
+        updatedAt: { lte: staleBefore },
+      },
+      select: { id: true, draftId: true },
+    });
+    for (const job of stale) {
+      await db.$transaction(async (tx) => {
+        const parked = await tx.platformDraftPublishJob.updateMany({
+          where: { id: job.id, status: "processing", updatedAt: { lte: staleBefore } },
+          data: {
+            status: "requires_manual_check",
+            lastError:
+              "Обработчик остановился во время отправки. Внешний результат неизвестен — проверьте площадку вручную.",
+          },
+        });
+        if (parked.count !== 1) {
+          return;
+        }
+        await tx.platformDraft.update({
+          where: { id: job.draftId },
+          data: { status: "requires_manual_publishing" },
+        });
+      });
+    }
+  }
+
   return {
     async enqueue(
       userId: string,
       workspaceId: string,
       projectId: string,
       draftId: string,
-      options?: { scheduledAt?: Date | null },
+      enqueueOptions?: { scheduledAt?: Date | null },
     ) {
       await access.requirePermission(userId, workspaceId, "post.update");
       const { draft, version } = await loadDraftForPublish(workspaceId, projectId, draftId);
       const key = idempotencyKey(draftId, version.id);
+      await parkStaleDraftJobs({ draftId });
 
       const existing = await db.platformDraftPublishJob.findUnique({ where: { idempotencyKey: key } });
       if (existing && !terminalJob.includes(existing.status)) {
@@ -62,13 +99,19 @@ export function createPlatformDraftPublishService(
       if (existing?.status === "completed") {
         throw new AccessError(409, "Эта версия уже отправлена (защита от повтора).");
       }
+      if (existing?.status === "requires_manual_check") {
+        throw new AccessError(
+          409,
+          "Неопределённый результат публикации. Повторная отправка заблокирована до ручной проверки.",
+        );
+      }
 
       try {
         const job = await db.$transaction(async (tx) => {
-          if (options?.scheduledAt) {
+          if (enqueueOptions?.scheduledAt) {
             await tx.platformDraft.update({
               where: { id: draftId },
-              data: { scheduledAt: options.scheduledAt, status: "scheduled" },
+              data: { scheduledAt: enqueueOptions.scheduledAt, status: "scheduled" },
             });
           } else {
             await tx.platformDraft.update({
@@ -119,6 +162,7 @@ export function createPlatformDraftPublishService(
     },
 
     async processJob(jobId: string) {
+      await parkStaleDraftJobs({ jobId });
       const job = await db.platformDraftPublishJob.findUnique({
         where: { id: jobId },
         include: {
@@ -147,30 +191,42 @@ export function createPlatformDraftPublishService(
         data: { status: "publishing" },
       });
 
-      const outcome = await adapter.publishDraft({
-        platform: job.platform,
-        workspaceId: job.workspaceId,
-        projectId: job.projectId,
-        draftId: job.draftId,
-        draftVersionId: job.draftVersionId,
-        title: job.draftVersion.title,
-        body: job.draftVersion.body,
-        bodyJson: job.draftVersion.bodyJson,
-        mediaKeys,
-      });
+      let outcome: PublishOutcome;
+      try {
+        outcome = await adapter.publishDraft({
+          platform: job.platform,
+          workspaceId: job.workspaceId,
+          projectId: job.projectId,
+          draftId: job.draftId,
+          draftVersionId: job.draftVersionId,
+          title: job.draftVersion.title,
+          body: job.draftVersion.body,
+          bodyJson: job.draftVersion.bodyJson,
+          mediaKeys,
+        });
+      } catch {
+        outcome = {
+          kind: "unknown",
+          code: "adapter_exception",
+          message: "Адаптер завершился с неопределённым результатом. Повторная отправка заблокирована до ручной проверки.",
+        };
+      }
 
       const liveSuccess = adapter.integrationMode === "live";
 
       if (outcome.kind === "success") {
         return db.$transaction(async (tx) => {
-          await tx.platformDraftPublishJob.update({
-            where: { id: jobId },
+          const persisted = await tx.platformDraftPublishJob.updateMany({
+            where: { id: jobId, status: "processing" },
             data: {
               status: "completed",
               externalId: outcome.externalId ?? null,
               lastError: null,
             },
           });
+          if (persisted.count !== 1) {
+            return tx.platformDraftPublishJob.findUnique({ where: { id: jobId } });
+          }
           await tx.platformDraft.update({
             where: { id: job.draftId },
             data: {
@@ -181,15 +237,41 @@ export function createPlatformDraftPublishService(
         });
       }
 
-      const failedStatus = outcome.kind === "permanent_failure" ? "failed" : "pending";
+      if (outcome.kind === "unknown") {
+        await db.$transaction(async (tx) => {
+          const persisted = await tx.platformDraftPublishJob.updateMany({
+            where: { id: jobId, status: "processing" },
+            data: {
+              status: "requires_manual_check",
+              lastError: `${outcome.code}: ${outcome.message}`,
+            },
+          });
+          if (persisted.count !== 1) {
+            return;
+          }
+          await tx.platformDraft.update({
+            where: { id: job.draftId },
+            data: { status: "requires_manual_publishing" },
+          });
+        });
+        return db.platformDraftPublishJob.findUnique({ where: { id: jobId } });
+      }
+
+      const current = await db.platformDraftPublishJob.findUnique({ where: { id: jobId } });
+      const canRetryTemporary =
+        outcome.kind === "temporary_failure" && (current?.attemptCount ?? 0) < (current?.maxAttempts ?? 0);
+      const failedStatus: PublishJobStatus = canRetryTemporary ? "pending" : "failed";
       await db.$transaction(async (tx) => {
-        await tx.platformDraftPublishJob.update({
-          where: { id: jobId },
+        const persisted = await tx.platformDraftPublishJob.updateMany({
+          where: { id: jobId, status: "processing" },
           data: {
             status: failedStatus,
             lastError: `${outcome.code}: ${outcome.message}`,
           },
         });
+        if (persisted.count !== 1) {
+          return;
+        }
         await tx.platformDraft.update({
           where: { id: job.draftId },
           data: { status: "failed" },

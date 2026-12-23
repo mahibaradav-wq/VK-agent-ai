@@ -1,18 +1,17 @@
 # План реализации
 
-Документ этапа 1. **Актуальное приложение (ноябрь 2026):** Next.js 16 + PostgreSQL
-личный кабинет, не FastAPI и не публичный SaaS.
+Документ этапа 1. **Актуальное приложение (декабрь 2026):** Next.js 16 + PostgreSQL
+личный кабинет на `main`, не FastAPI и не публичный SaaS.
 
 ## 1. Результат исследования репозитория
 
-Начальный `main` содержит Python/FastAPI mock MVP с SQLite, Jinja-шаблонами и
-pytest. Это архивный прототип. Живой продукт — Next.js/TypeScript в ветках
-`cursor/*-ee77`.
+Историческая заметка: начальный `main` содержал Python/FastAPI mock MVP с SQLite,
+Jinja-шаблонами и pytest. Это архивный прототип. Живой продукт — Next.js/TypeScript
+в текущем `main`.
 
-Целевой продукт следует реализовывать как Next.js/TypeScript SaaS-приложение с
-PostgreSQL, Prisma, Auth.js, Tailwind CSS и модульной backend-логикой. Текущий
-FastAPI код не удаляется на этапе 1. Решение о миграции/замене принимается на
-этапе 2.
+Ниже сохранён план этапа 1. Решение о замене FastAPI уже принято: кабинет
+реализован как Next.js/TypeScript приложение с PostgreSQL, Prisma, Auth.js,
+Tailwind CSS и модульной backend-логикой.
 
 ## 2. Принятые технические решения
 

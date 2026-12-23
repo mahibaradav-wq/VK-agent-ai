@@ -1,9 +1,9 @@
 # Архитектура Polka Social
 
-Документ этапа 1 описывал целевой SaaS. **Актуальное приложение (ноябрь 2026):**
-личный кабинет владельца на Next.js 16 App Router, Prisma и PostgreSQL в ветках
-`cursor/*-ee77`. FastAPI/SQLite mock из начального `main` не является
-production-кодом и не описывает текущий кабинет.
+**Актуальное приложение (декабрь 2026):** личный кабинет владельца на Next.js 16
+App Router, Prisma 6 и PostgreSQL 16. Код живёт в `src/`, схема — в
+`prisma/schema.prisma`, миграции — в `prisma/migrations/`. FastAPI/SQLite mock
+из начального `main` не является production-кодом.
 
 Целевая модель: один владелец, до 10 активных проектов, VK/Telegram, ручная
 проверка спорных публикаций. Коммерческие тарифы, checkout ЮKassa и публичная
@@ -13,31 +13,25 @@ production-кодом и не описывает текущий кабинет.
 размер медиа) остаются как предохранители. Жёсткий потолок личного кабинета —
 10 активных проектов на workspace, включая конкурентное создание.
 
+Живые публикации требуют строгого `SOCIAL_PUBLISH_LIVE=true`. Платные AI-вызовы
+требуют строгого `AI_LIVE_ENABLED=true` и `AI_MONTHLY_HARD_LIMIT`. Оба флага
+по умолчанию выключены на всех путях: UI, worker, retry и probe без тестового
+`fetchImpl`.
+
 ## 1. Текущее состояние репозитория
 
-В репозитории уже есть Python/FastAPI mock MVP:
+Рабочий стек:
 
-- backend: FastAPI;
-- БД: SQLite через SQLAlchemy;
-- HTML: Jinja templates;
-- тесты: pytest;
-- mock-функции: AI-генерация, публикация, Ozon import, Telegram notifications.
+- Next.js 16 App Router, React 19, TypeScript;
+- PostgreSQL 16 и Prisma ORM, 25 миграций;
+- Auth.js, серверные actions и route handlers;
+- очередь `PublishJob` в PostgreSQL, опционально BullMQ/Redis;
+- адаптеры VK и Telegram; без токена — `integration_not_configured`;
+- Vitest, Playwright, acceptance-скрипты.
 
-Целевой продукт из `AGENTS.md` требует другой стек:
-
-- Next.js App Router;
-- React;
-- TypeScript strict mode;
-- Tailwind CSS;
-- shadcn/ui;
-- PostgreSQL;
-- Prisma ORM;
-- Auth.js или Supabase Auth;
-- серверная бизнес-логика, очереди публикаций и модульная SaaS-архитектура.
-
-Вывод: текущий FastAPI MVP можно использовать как функциональный прототип и
-источник бизнес-инвариантов, но целевую SaaS-платформу нужно проектировать как
-новое Next.js-приложение. Переносить текущий код напрямую не рекомендуется.
+Историческая заметка этапа 1: в самом начале репозитория был Python/FastAPI mock
+(SQLite, Jinja, pytest). Его не переносили в текущий кабинет. Ниже сохранены
+целевые принципы того этапа; они описывают требования, а не старый mock.
 
 ## 2. Целевые архитектурные принципы
 

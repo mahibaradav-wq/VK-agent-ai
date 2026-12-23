@@ -25,12 +25,19 @@
 - Публикация: официальный `wall.post` с `owner_id=-groupId` и `from_group=1`. Без ключа — `integration_not_configured`, успех не имитируется.
 - 5 → `token_expired`, 6/9/10 → временный отказ, 15/27/214 → постоянный отказ.
 
+## Живые флаги
+
+- `SOCIAL_PUBLISH_LIVE` должен быть строго `true`, иначе VK/Telegram не уходят во внешнюю сеть.
+- `AI_LIVE_ENABLED` должен быть строго `true` вместе с `AI_MONTHLY_HARD_LIMIT`, иначе платные вызовы, probe без тестового fetch и retry блокируются.
+- Mock/simulated адаптеры и локальные spy-тесты не считаются реальной интеграцией.
+
 ## AI
 
 - В `/app/ai` Owner/Admin подключают один ключ ChatGPT (OpenAI). Пароль от чата отклоняется.
 - ChatGPT делает идеи (Watch), тексты и визуал. С российского IP OpenAI отвечает `unsupported_country` — нужен хостинг в ЕС (этот продукт на Amsterdam).
 - Ключ проверяется живым `GET /models` (таймаут 8 с), шифруется на сервере, во frontend не возвращается.
 - Без ключа генерация не имитируется.
+- Подключение через кабинет (`connections`) не обходит paid gate: без live-флагов generate отклоняется.
 
 ## Биллинг
 

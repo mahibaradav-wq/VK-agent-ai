@@ -94,12 +94,20 @@ describe("personal cabinet", () => {
     expect(listed[0]?.ready).toBe(true);
     expect(listed[0]?.name).toBe("openai");
 
+    const previousLive = process.env.AI_LIVE_ENABLED;
+    const previousLimit = process.env.AI_MONTHLY_HARD_LIMIT;
+    process.env.AI_LIVE_ENABLED = "true";
+    process.env.AI_MONTHLY_HARD_LIMIT = "1000";
     const ai = createAiService(prisma, { connections });
     const first = await ai.generate(owner.userId, owner.workspaceId, {
       kind: "headline",
       prompt: "полка для круп",
       projectId: second.id,
     });
+    if (previousLive === undefined) delete process.env.AI_LIVE_ENABLED;
+    else process.env.AI_LIVE_ENABLED = previousLive;
+    if (previousLimit === undefined) delete process.env.AI_MONTHLY_HARD_LIMIT;
+    else process.env.AI_MONTHLY_HARD_LIMIT = previousLimit;
     expect(first.provider).toBe("openai");
     expect(first.title).toBe("Общий ключ");
     expect(JSON.stringify(first)).not.toMatch(/sk-cabinet-secret-key/);
@@ -111,6 +119,13 @@ describe("personal cabinet", () => {
     const gated = createAiService(prisma);
     await expect(
       gated.generate(owner.userId, owner.workspaceId, { kind: "headline", prompt: "нельзя в live" }),
+    ).rejects.toMatchObject({
+      status: 403,
+      message: /AI_LIVE_ENABLED/,
+    });
+    const gatedConnections = createAiService(prisma, { connections });
+    await expect(
+      gatedConnections.generate(owner.userId, owner.workspaceId, { kind: "headline", prompt: "нельзя через connections" }),
     ).rejects.toMatchObject({
       status: 403,
       message: /AI_LIVE_ENABLED/,
