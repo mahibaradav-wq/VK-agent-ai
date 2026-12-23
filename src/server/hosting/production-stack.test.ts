@@ -28,8 +28,8 @@ describe("production hosting stack", () => {
 
   it("exposes HTTPS via Caddy on a real domain", () => {
     expect(compose).toContain("caddy:2-alpine");
-    expect(compose).toContain('\"80:80\"');
-    expect(compose).toContain('\"443:443\"');
+    expect(compose).toContain("\"80:80\"");
+    expect(compose).toContain("\"443:443\"");
     expect(compose).toContain("SITE_DOMAIN");
     expect(caddy).toContain("reverse_proxy app:3000");
     expect(caddy).toContain("{$SITE_DOMAIN}");
