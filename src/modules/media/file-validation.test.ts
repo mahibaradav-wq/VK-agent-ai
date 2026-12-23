@@ -26,7 +26,7 @@ describe("media file validation", () => {
     );
   });
 
-  it("accepts a real MP4", async () => {
+  (process.env.RUN_FFMPEG_INTEGRATION === "1" ? it : it.skip)("accepts a real MP4", async () => {
     const mp4 = await encodeSlideshowMp4({ frames: [png, png], seconds: 4, aspect: "9:16" });
     const result = validateMediaFile({ bytes: mp4, filename: "clip.mp4", declaredType: "video/mp4" });
     expect(result.mimeType).toBe("video/mp4");

@@ -1,6 +1,9 @@
 import { Card } from "@/components/ui/card";
 import { EnqueueForm } from "@/components/app/enqueue-form";
+import { ManualResendAuthorization } from "@/components/app/manual-resend-authorization";
 import { VkManualFallback } from "@/components/app/vk-manual-fallback";
+import { StatusBanner } from "@/components/ui/status-banner";
+import { isManualResendQueuedTarget } from "@/modules/publishing/manual-resend";
 import { isVkManualPhoto } from "@/modules/social/vk-manual";
 
 export function PublishPanel({
@@ -14,13 +17,23 @@ export function PublishPanel({
   vkManualCopy,
   mediaIds,
   canConfirmManualVk,
+  postTitle,
+  canAuthorizeManualResend,
 }: {
   workspaceId: string;
   postId: string;
   postStatus: string;
   canEnqueue: boolean;
   canPublishNow: boolean;
-  targets: Array<{ platform: string; status: string; lastError: string | null }>;
+  targets: Array<{
+    id: string;
+    platform: string;
+    status: string;
+    lastError: string | null;
+    unknownAttemptId: string | null;
+    unknownAttemptAt: string | null;
+    unknownAttemptErrorCode?: string | null;
+  }>;
   job: {
     status: string;
     attemptCount: number;
@@ -31,6 +44,8 @@ export function PublishPanel({
   vkManualCopy?: string;
   mediaIds?: string[];
   canConfirmManualVk?: boolean;
+  postTitle?: string;
+  canAuthorizeManualResend?: boolean;
 }) {
   const vkTarget = targets.find((target) => target.platform === "vk");
   const vkManual = Boolean(
@@ -54,6 +69,47 @@ export function PublishPanel({
           canConfirm={Boolean(canConfirmManualVk)}
         />
       ) : null}
+      {targets
+        .filter(
+          (target) =>
+            target.status === "requires_manual_check" &&
+            !isVkManualPhoto(null, target.lastError) &&
+            target.unknownAttemptErrorCode !== "telegram_partial" &&
+            !`${target.lastError ?? ""}`.includes("telegram_partial") &&
+            !`${target.lastError ?? ""}`.startsWith("manual_resend_pending:") &&
+            !`${target.lastError ?? ""}`.startsWith("manual_resend:"),
+        )
+        .map((target) => (
+          <ManualResendAuthorization
+            key={target.id}
+            workspaceId={workspaceId}
+            postId={postId}
+            targetId={target.id}
+            platform={target.platform}
+            postTitle={postTitle ?? ""}
+            unknownAttemptAt={target.unknownAttemptAt}
+            publishAttemptId={target.unknownAttemptId}
+            canAuthorize={Boolean(canAuthorizeManualResend)}
+          />
+        ))}
+      {targets
+        .filter((target) => `${target.lastError ?? ""}`.startsWith("manual_resend_pending:"))
+        .map((target) => (
+          <StatusBanner key={`pending-${target.id}`} tone="success">
+            {target.platform}: повтор разрешён. Поставьте публикацию в очередь — до этого автоматическая отправка не
+            начнётся.
+          </StatusBanner>
+        ))}
+      {targets.filter(isManualResendQueuedTarget).map((target) => (
+        <StatusBanner key={`queued-${target.id}`} tone="info">
+          {target.platform}: повтор поставлен в очередь
+          {job?.status === "pending"
+            ? " — worker отправит разрешённую цель. Повторно нажимать «Поставить в очередь» не нужно."
+            : job?.status === "claimed" || job?.status === "processing"
+              ? " — задача сейчас обрабатывается."
+              : "."}
+        </StatusBanner>
+      ))}
       <p className="text-sm text-ink/70">
         Цели: {targets.map((target) => `${target.platform}:${target.status}`).join(", ") || "не выбраны"}
       </p>

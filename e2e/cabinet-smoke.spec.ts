@@ -1,13 +1,16 @@
 import { expect, test } from "@playwright/test";
 
-import { registerVerifyAndLogin } from "./helpers";
+import { fillCreateProjectName, registerVerifyAndLogin } from "./helpers";
 
 test("cabinet pages follow the approved menu", async ({ page }) => {
   await registerVerifyAndLogin(page, "e2e.cabinet");
   await expect(page.getByRole("link", { name: "Админка" })).toHaveCount(0);
 
   await expect(page.getByRole("navigation", { name: "Кабинет" }).getByRole("link", { name: "Проекты" })).toBeVisible();
-  await expect(page.getByRole("navigation", { name: "Кабинет" }).getByRole("link", { name: "Студия" })).toBeVisible();
+  await expect(
+    page.getByRole("navigation", { name: "Кабинет" }).getByRole("link", { name: "Студия", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Кабинет" }).getByRole("link", { name: "Мульти-студия" })).toBeVisible();
   await expect(page.getByRole("navigation", { name: "Кабинет" }).getByRole("link", { name: "Товары" })).toBeVisible();
   await expect(page.getByRole("navigation", { name: "Кабинет" }).getByRole("link", { name: /API/ })).toBeVisible();
   await page.getByRole("navigation", { name: "Кабинет" }).getByRole("link", { name: /API/ }).click();
@@ -17,7 +20,7 @@ test("cabinet pages follow the approved menu", async ({ page }) => {
   await expect(page.getByRole("link", { name: "Публикации" })).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Подписка" })).toHaveCount(0);
 
-  await page.locator('input[name="name"]').fill("Проект ручной проверки");
+  await fillCreateProjectName(page, "Проект ручной проверки");
   await page.getByRole("button", { name: "Создать проект" }).click();
   await expect(page.getByRole("heading", { name: "Проект ручной проверки" })).toBeVisible({ timeout: 15_000 });
 

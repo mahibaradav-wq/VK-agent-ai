@@ -25,7 +25,12 @@ RUN apt-get update \
   && groupadd --system --gid 10001 polka \
   && useradd --system --uid 10001 --gid polka --create-home --home-dir /home/polka polka
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev && npm install prisma@6.12.0 tsx@4.23.15
+# NODE_ENV=production makes npm omit devDependencies, including tsx.
+# Install the worker runtime explicitly, then fail the build if the binary is missing.
+RUN npm ci --omit=dev \
+  && NODE_ENV=development npm install --no-save prisma@6.12.0 tsx@4.23.15 \
+  && test -x node_modules/.bin/prisma \
+  && test -x node_modules/.bin/tsx
 COPY --from=builder /app/.next ./.next
 COPY --from=builder /app/public ./public
 COPY --from=builder /app/prisma ./prisma

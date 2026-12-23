@@ -636,7 +636,7 @@ describe("social accounts", () => {
       projectId: owner.projectId,
     });
     const media = createMediaService(prisma, createLocalStorage(storageDir));
-    const asset = await media.upload(owner.userId, owner.workspaceId, {
+    const asset = await media.upload(owner.userId, owner.workspaceId, owner.projectId, {
       filename: "cover.png",
       declaredType: "image/png",
       bytes: png,
@@ -681,7 +681,7 @@ describe("social accounts", () => {
       projectId: owner.projectId,
     });
     const media = createMediaService(prisma, createLocalStorage(storageDir));
-    const asset = await media.upload(owner.userId, owner.workspaceId, {
+    const asset = await media.upload(owner.userId, owner.workspaceId, owner.projectId, {
       filename: "cover.png",
       declaredType: "image/png",
       bytes: png,
@@ -728,7 +728,7 @@ describe("social accounts", () => {
     });
     const mp4 = await encodeSlideshowMp4({ frames: [png, png], seconds: 4, aspect: "9:16" });
     const media = createMediaService(prisma, createLocalStorage(storageDir));
-    const asset = await media.upload(owner.userId, owner.workspaceId, {
+    const asset = await media.upload(owner.userId, owner.workspaceId, owner.projectId, {
       filename: "clip.mp4",
       declaredType: "video/mp4",
       bytes: mp4,
@@ -776,12 +776,12 @@ describe("social accounts", () => {
       projectId: owner.projectId,
     });
     const media = createMediaService(prisma, createLocalStorage(storageDir));
-    const first = await media.upload(owner.userId, owner.workspaceId, {
+    const first = await media.upload(owner.userId, owner.workspaceId, owner.projectId, {
       filename: "one.png",
       declaredType: "image/png",
       bytes: png,
     });
-    const second = await media.upload(owner.userId, owner.workspaceId, {
+    const second = await media.upload(owner.userId, owner.workspaceId, owner.projectId, {
       filename: "two.png",
       declaredType: "image/png",
       bytes: png,
@@ -1011,7 +1011,7 @@ describe("social accounts", () => {
       projectId: owner.projectId,
     });
     const media = createMediaService(prisma, createLocalStorage(storageDir));
-    const asset = await media.upload(owner.userId, owner.workspaceId, {
+    const asset = await media.upload(owner.userId, owner.workspaceId, owner.projectId, {
       filename: "cover.png",
       declaredType: "image/png",
       bytes: png,
@@ -1073,7 +1073,7 @@ describe("social accounts", () => {
     });
     const mp4 = await encodeSlideshowMp4({ frames: [png, png], seconds: 4, aspect: "9:16" });
     const media = createMediaService(prisma, createLocalStorage(storageDir));
-    const asset = await media.upload(owner.userId, owner.workspaceId, {
+    const asset = await media.upload(owner.userId, owner.workspaceId, owner.projectId, {
       filename: "clip.mp4",
       declaredType: "video/mp4",
       bytes: mp4,
@@ -1129,7 +1129,7 @@ describe("social accounts", () => {
     const assets = [];
     for (let index = 0; index < 3; index += 1) {
       assets.push(
-        await media.upload(owner.userId, owner.workspaceId, {
+        await media.upload(owner.userId, owner.workspaceId, owner.projectId, {
           filename: `slide-${index + 1}.png`,
           declaredType: "image/png",
           bytes: png,
@@ -1189,7 +1189,7 @@ describe("social accounts", () => {
     const assets = [];
     for (let index = 0; index < 2; index += 1) {
       assets.push(
-        await media.upload(owner.userId, owner.workspaceId, {
+        await media.upload(owner.userId, owner.workspaceId, owner.projectId, {
           filename: `slide-${index + 1}.png`,
           declaredType: "image/png",
           bytes: png,
@@ -1239,7 +1239,7 @@ describe("social accounts", () => {
     });
     expect(connected.capabilities.some((item) => item.name === "publish_carousel" && item.enabled)).toBe(true);
     const media = createMediaService(prisma, createLocalStorage(storageDir));
-    const asset = await media.upload(owner.userId, owner.workspaceId, {
+    const asset = await media.upload(owner.userId, owner.workspaceId, owner.projectId, {
       filename: "cover.png",
       declaredType: "image/png",
       bytes: png,
@@ -1364,7 +1364,7 @@ describe("social accounts", () => {
     const assets = [];
     for (let index = 0; index < 2; index += 1) {
       assets.push(
-        await media.upload(owner.userId, owner.workspaceId, {
+        await media.upload(owner.userId, owner.workspaceId, owner.projectId, {
           filename: `slide-${index + 1}.png`,
           declaredType: "image/png",
           bytes: png,
@@ -1425,7 +1425,7 @@ describe("social accounts", () => {
       projectId: owner.projectId,
     });
     const media = createMediaService(prisma, createLocalStorage(storageDir));
-    const asset = await media.upload(owner.userId, owner.workspaceId, {
+    const asset = await media.upload(owner.userId, owner.workspaceId, owner.projectId, {
       filename: "cover.png",
       declaredType: "image/png",
       bytes: png,
@@ -1490,7 +1490,7 @@ describe("social accounts", () => {
       projectId: owner.projectId,
     });
     const media = createMediaService(prisma, createLocalStorage(storageDir));
-    const asset = await media.upload(owner.userId, owner.workspaceId, {
+    const asset = await media.upload(owner.userId, owner.workspaceId, owner.projectId, {
       filename: "cover.png",
       declaredType: "image/png",
       bytes: png,
@@ -1537,7 +1537,7 @@ describe("social accounts", () => {
       projectId: owner.projectId,
     });
     const media = createMediaService(prisma, createLocalStorage(storageDir));
-    const asset = await media.upload(owner.userId, owner.workspaceId, {
+    const asset = await media.upload(owner.userId, owner.workspaceId, owner.projectId, {
       filename: "cover.png",
       declaredType: "image/png",
       bytes: png,
@@ -1630,7 +1630,7 @@ describe("social accounts", () => {
       projectId: owner.projectId,
     });
     const media = createMediaService(prisma, createLocalStorage(storageDir));
-    const asset = await media.upload(owner.userId, owner.workspaceId, {
+    const asset = await media.upload(owner.userId, owner.workspaceId, owner.projectId, {
       filename: "cover.png",
       declaredType: "image/png",
       bytes: png,

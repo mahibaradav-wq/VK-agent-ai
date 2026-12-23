@@ -24,8 +24,19 @@ export async function getAppContext(userId: string) {
       })
     : [];
 
-  const requestedProjectId = cookieStore.get(PROJECT_COOKIE)?.value;
-  const activeProject = projects.find((item) => item.id === requestedProjectId) ?? projects[0] ?? null;
+  const requestedProjectId = cookieStore.get(PROJECT_COOKIE)?.value?.trim() || null;
+  let activeProject = requestedProjectId
+    ? (projects.find((item) => item.id === requestedProjectId) ?? null)
+    : null;
+
+  if (requestedProjectId && !activeProject) {
+    cookieStore.delete(PROJECT_COOKIE);
+  }
+
+  // A single remaining club is unambiguous. Several clubs still require an explicit choice.
+  if (!activeProject && projects.length === 1) {
+    activeProject = projects[0] ?? null;
+  }
 
   return {
     memberships,

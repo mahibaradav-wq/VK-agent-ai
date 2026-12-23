@@ -17,7 +17,7 @@ jobs:
     runs-on: ubuntu-24.04
     services:
       postgres:
-        image: postgres:16-alpine
+        image: public.ecr.aws/docker/library/postgres:16-alpine
         env:
           POSTGRES_USER: polka
           POSTGRES_PASSWORD: polka_dev_password
@@ -45,9 +45,17 @@ jobs:
           node-version: "22"
           cache: npm
       - name: Install ffmpeg and PostgreSQL client
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg postgresql-client
+        run: |
+          # GitHub ubuntu-24.04 images ship a Microsoft apt repo that often 403s on apt-get update.
+          for repo in /etc/apt/sources.list.d/*microsoft*; do
+            if [ -f "$repo" ]; then
+              sudo mv "$repo" "${repo}.disabled"
+            fi
+          done
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg postgresql-client
       - name: Shell syntax
-        run: bash -n scripts/lib/vps-common.sh scripts/backup-vps.sh scripts/restore-vps.sh scripts/vps-up.sh scripts/vps-pull.sh scripts/vps-migrate.sh scripts/vps-rollback.sh scripts/tests/vps-ops.test.sh
+        run: bash -n scripts/lib/vps-common.sh scripts/backup-vps.sh scripts/backup-rotate.sh scripts/restore-vps.sh scripts/vps-up.sh scripts/vps-pull.sh scripts/vps-migrate.sh scripts/vps-rollback.sh scripts/tests/vps-ops.test.sh scripts/run-acceptance.sh scripts/acceptance/reset-db.sh scripts/check-docker-image-composition.sh scripts/lib/staging-common.sh scripts/staging-init-env.sh scripts/staging-up.sh scripts/staging-down.sh scripts/staging-reset.sh scripts/staging-health.sh scripts/staging-update.sh scripts/staging-rollback.sh scripts/staging-verify.sh scripts/tests/staging-ops.test.sh
       - name: Refuse VPS SSH in this workflow
         run: |
           if grep -E 'uses:[[:space:]]*[[:alnum:]_.-]+/ssh-action' .github/workflows/*.yml; then
@@ -61,19 +69,21 @@ jobs:
       - run: npm run typecheck
       - run: npm run lint
       - run: npm test
+      - name: Acceptance environment guard
+        run: npm run test:acceptance:env
+      - name: Acceptance suite
+        run: npm run test:acceptance
       - name: Isolated VPS probe tests
         run: npm run test:vps
       - name: Production build
         run: npm run build
       - name: Docker image composition
+        run: bash scripts/check-docker-image-composition.sh
+      - name: Docker Compose config and image build
         run: |
-          test ! -f docker-compose.timeweb.yml
-          grep -F -q 'CMD ["npm", "start", "--", "--hostname", "0.0.0.0", "--port", "3000"]' Dockerfile
-          if grep -F -q 'prisma migrate deploy && npm start' Dockerfile; then
-            echo "App CMD must not run migrate on start." >&2
-            exit 1
-          fi
-          grep -F -q 'scripts/vps-migrate.sh' scripts/vps-up.sh
+          bash scripts/staging-init-env.sh
+          docker compose -p polka-staging -f docker-compose.staging.yml --env-file .env.staging config >/dev/null
+          docker build -t polka-social:ci --build-arg NEXT_PUBLIC_SITE_URL=http://127.0.0.1:8080 .
       - name: Playwright e2e
         run: npx playwright install --with-deps chromium && npx playwright test
       - name: Secret-shaped tracked files

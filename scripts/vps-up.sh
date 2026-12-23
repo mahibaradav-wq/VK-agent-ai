@@ -28,13 +28,20 @@ domain="$(vps_env_get "$ENV_FILE" SITE_DOMAIN)"
 
 docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" up -d postgres
 echo "Waiting for PostgreSQL..."
-for _ in $(seq 1 30); do
-  if docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" exec -T postgres pg_isready >/dev/null 2>&1; then
+ready=false
+for _ in $(seq 1 40); do
+  # Official postgres image accepts connections, then restarts after init.
+  if docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" exec -T postgres \
+    sh -lc 'pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB" && psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAc "SELECT 1"' | grep -q 1; then
+    ready=true
     break
   fi
   sleep 2
 done
-docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" exec -T postgres pg_isready >/dev/null
+[[ "$ready" == true ]] || {
+  echo "PostgreSQL did not become ready." >&2
+  exit 1
+}
 
 # Refuse FIRST_INSTALL when the volume already has Prisma migrations (re-run would skip backup gate).
 if docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" exec -T postgres \

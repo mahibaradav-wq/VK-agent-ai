@@ -12,6 +12,7 @@ import { createAuthService } from "@/modules/auth/auth-service";
 import { createMediaService } from "@/modules/media/media-service";
 import { MAX_IMAGE_BYTES, MAX_VIDEO_BYTES } from "@/modules/media/file-validation";
 import { encodeSlideshowMp4 } from "@/modules/ai/video-encode";
+import { PROJECT_COOKIE, WORKSPACE_COOKIE } from "@/modules/access/app-context";
 import { createProjectService } from "@/modules/projects/project-service";
 import { prisma } from "@/server/db/prisma";
 import { createTelegramAdapter } from "@/server/social/telegram-adapter";
@@ -79,6 +80,10 @@ async function createOwner(label: string) {
     projectId: project.id,
     cookie: `${COOKIE_NAME}=${jwt}`,
   };
+}
+
+function cabinetCookie(owner: { cookie: string; workspaceId: string; projectId: string }) {
+  return `${owner.cookie}; ${WORKSPACE_COOKIE}=${owner.workspaceId}; ${PROJECT_COOKIE}=${owner.projectId}`;
 }
 
 describe("PR73 Block B6/B7: Media storage isolation/containment/missing file & disabled billing", () => {
@@ -150,7 +155,7 @@ describe("PR73 Block B6/B7: Media storage isolation/containment/missing file & d
     // 1) Size & MIME & extension validation
     const oversizedImage = Buffer.concat([PNG, Buffer.alloc(MAX_IMAGE_BYTES + 1 - PNG.length)]);
     await expect(
-      media.upload(ownerA.userId, ownerA.workspaceId, {
+      media.upload(ownerA.userId, ownerA.workspaceId, ownerA.projectId, {
         filename: "big.png",
         declaredType: "image/png",
         bytes: oversizedImage,
@@ -160,7 +165,7 @@ describe("PR73 Block B6/B7: Media storage isolation/containment/missing file & d
     const mp4 = await encodeSlideshowMp4({ frames: [PNG, PNG], seconds: 2, aspect: "9:16" });
     const oversizedVideo = Buffer.concat([mp4, Buffer.alloc(MAX_VIDEO_BYTES + 1 - mp4.length)]);
     await expect(
-      media.upload(ownerA.userId, ownerA.workspaceId, {
+      media.upload(ownerA.userId, ownerA.workspaceId, ownerA.projectId, {
         filename: "big.mp4",
         declaredType: "video/mp4",
         bytes: oversizedVideo,
@@ -168,7 +173,7 @@ describe("PR73 Block B6/B7: Media storage isolation/containment/missing file & d
     ).rejects.toMatchObject({ status: 400, message: /32 МБ/ });
 
     await expect(
-      media.upload(ownerA.userId, ownerA.workspaceId, {
+      media.upload(ownerA.userId, ownerA.workspaceId, ownerA.projectId, {
         filename: "wrong.jpg",
         declaredType: "image/png",
         bytes: PNG,
@@ -176,7 +181,7 @@ describe("PR73 Block B6/B7: Media storage isolation/containment/missing file & d
     ).rejects.toMatchObject({ status: 400, message: /Расширение файла/ });
 
     await expect(
-      media.upload(ownerA.userId, ownerA.workspaceId, {
+      media.upload(ownerA.userId, ownerA.workspaceId, ownerA.projectId, {
         filename: "fake.png",
         declaredType: "image/jpeg",
         bytes: PNG,
@@ -184,7 +189,7 @@ describe("PR73 Block B6/B7: Media storage isolation/containment/missing file & d
     ).rejects.toMatchObject({ status: 400, message: /Заявленный MIME/ });
 
     // 2) Valid upload & HTTP download route /api/media/[id]
-    const asset = await media.upload(ownerA.userId, ownerA.workspaceId, {
+    const asset = await media.upload(ownerA.userId, ownerA.workspaceId, ownerA.projectId, {
       filename: "shelf.png",
       declaredType: "image/png",
       bytes: PNG,
@@ -202,15 +207,24 @@ describe("PR73 Block B6/B7: Media storage isolation/containment/missing file & d
     expect(unauthResp.status).toBe(401);
 
     // Owner B (stranger workspace) -> 404 (no existence leak)
-    await expect(media.readFile(ownerB.userId, ownerB.workspaceId, asset.id)).rejects.toMatchObject({ status: 403 });
-    cookieJar.value = ownerB.cookie;
+    await expect(media.readFile(ownerB.userId, ownerB.workspaceId, ownerB.projectId, asset.id)).rejects.toMatchObject({
+      status: 403,
+    });
+    cookieJar.value = cabinetCookie(ownerB);
     const strangerResp = await getMediaRoute(new Request(`http://127.0.0.1:3000/api/media/${asset.id}`), {
       params: Promise.resolve({ id: asset.id }),
     });
     expect(strangerResp.status).toBe(404);
 
+    const projectB = await projects.create(ownerA.userId, ownerA.workspaceId, { name: "B6-other-project" });
+    cookieJar.value = cabinetCookie({ ...ownerA, projectId: projectB.id });
+    const otherProjectResp = await getMediaRoute(new Request(`http://127.0.0.1:3000/api/media/${asset.id}`), {
+      params: Promise.resolve({ id: asset.id }),
+    });
+    expect(otherProjectResp.status).toBe(404);
+
     // Owner A -> 200 with inline/download headers
-    cookieJar.value = ownerA.cookie;
+    cookieJar.value = cabinetCookie(ownerA);
     const okResp = await getMediaRoute(new Request(`http://127.0.0.1:3000/api/media/${asset.id}?download=1`), {
       params: Promise.resolve({ id: asset.id }),
     });
@@ -228,7 +242,10 @@ describe("PR73 Block B6/B7: Media storage isolation/containment/missing file & d
     await rm(path.join(mediaRoot, asset.storageKey));
     const missingStorageDir = path.join(process.cwd(), "data/media", asset.storageKey);
     await rm(missingStorageDir, { force: true }).catch(() => undefined);
-    await expect(media.readFile(ownerA.userId, ownerA.workspaceId, asset.id)).rejects.toMatchObject({ status: 404 });
+    await expect(media.readFile(ownerA.userId, ownerA.workspaceId, ownerA.projectId, asset.id)).rejects.toMatchObject({
+      status: 404,
+    });
+    cookieJar.value = cabinetCookie(ownerA);
     const missingResp = await getMediaRoute(new Request(`http://127.0.0.1:3000/api/media/${asset.id}`), {
       params: Promise.resolve({ id: asset.id }),
     });

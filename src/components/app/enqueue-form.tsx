@@ -1,6 +1,7 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useEffect } from "react";
+import { useRouter } from "next/navigation";
 
 import { Button } from "@/components/ui/button";
 import { StatusBanner } from "@/components/ui/status-banner";
@@ -21,9 +22,16 @@ export function EnqueueForm({
   canPublishNow: boolean;
   postStatus: string;
 }) {
+  const router = useRouter();
   const [state, formAction, pending] = useActionState(enqueuePost, initialState);
   const [nowState, nowAction, nowPending] = useActionState(publishNowPost, initialState);
   const locked = ["publishing", "cancelled", "published"].includes(postStatus);
+
+  useEffect(() => {
+    if (state.status === "success" || nowState.status === "success") {
+      router.refresh();
+    }
+  }, [state.status, nowState.status, router]);
   const message = nowState.message || state.message;
   const tone = nowState.status === "invalid" || state.status === "invalid" ? "warning" : "success";
 

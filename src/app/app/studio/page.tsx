@@ -15,6 +15,7 @@ import { displayTimezones, parseTimezone, TIMEZONE_COOKIE } from "@/modules/cale
 import { createPostService } from "@/modules/posts/post-service";
 import { parseVariants } from "@/modules/posts/variants";
 import { prisma } from "@/server/db/prisma";
+import { findProjectVkAccount } from "@/server/social/resolve-account";
 import { isVkManualPhoto } from "@/modules/social/vk-manual";
 import { vkWallCopy } from "@/modules/social/vk-wall-text";
 
@@ -49,16 +50,7 @@ export default async function StudioPage({
     ai.workspaceStatus(session.user.id, activeMembership.workspaceId),
     ai.usage(session.user.id, activeMembership.workspaceId),
     posts.listStudioCards(session.user.id, activeMembership.workspaceId, activeProject?.id),
-    prisma.socialAccount.findFirst({
-      where: {
-        workspaceId: activeMembership.workspaceId,
-        platform: "vk",
-        status: "connected",
-        ...(activeProject ? { OR: [{ projectId: activeProject.id }, { projectId: null }] } : {}),
-      },
-      include: { capabilities: true },
-      orderBy: { updatedAt: "desc" },
-    }),
+    findProjectVkAccount(prisma, activeMembership.workspaceId, activeProject?.id),
   ]);
   const vkCarouselReady = Boolean(
     vkAccount?.capabilities.some((item) => item.name === "publish_carousel" && item.enabled),

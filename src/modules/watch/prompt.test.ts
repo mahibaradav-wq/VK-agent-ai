@@ -11,14 +11,20 @@ describe("watch idea brief", () => {
     expect(prompt).toContain("Хук первой строки: Куда деть 12 баночек");
   });
 
+  it("uses the selected project name instead of a fixed workspace brand", () => {
+    expect(ideaToAgentPrompt("Тема || Причина || Хук", "Нина Дарина расскажет")).toContain("сообщества «Нина Дарина расскажет»");
+    expect(ideaToAgentPrompt("Тема || Причина || Хук", "  ")).toContain("сообщества «наше сообщество»");
+  });
+
   it("opens the agent brief with VK as the platform", () => {
     const item = "Специи на вид || why || hook";
-    const href = watchIdeaAgentHref(item);
+    const href = watchIdeaAgentHref(item, "Нина Дарина расскажет");
     expect(href.startsWith("/app/studio?")).toBe(true);
     expect(href.endsWith("#agent-brief")).toBe(true);
     const query = href.slice("/app/studio?".length, href.indexOf("#"));
     const params = new URLSearchParams(query);
     expect(params.get("platform")).toBe("vk");
-    expect(params.get("prompt")).toBe(ideaToAgentPrompt(item));
+    expect(params.get("prompt")).toBe(ideaToAgentPrompt(item, "Нина Дарина расскажет"));
+    expect(params.get("prompt")).toContain("сообщества «Нина Дарина расскажет»");
   });
 });

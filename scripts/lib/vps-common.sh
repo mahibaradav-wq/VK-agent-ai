@@ -491,7 +491,7 @@ vps_validate_password_charset() {
 vps_validate_production_env_file() {
   local file="$1"
   vps_require_file "$file" || return 1
-  local domain secret password token site_url auth_url mailbox live_ai hard_limit
+  local domain secret password token site_url auth_url mailbox live_ai hard_limit acme_email
   domain="$(vps_env_get "$file" SITE_DOMAIN)"
   secret="$(vps_env_get "$file" AUTH_SECRET)"
   password="$(vps_env_get "$file" POSTGRES_PASSWORD)"
@@ -501,9 +501,18 @@ vps_validate_production_env_file() {
   mailbox="$(vps_env_get "$file" AUTH_DEV_MAILBOX)"
   live_ai="$(vps_env_get "$file" AI_LIVE_ENABLED)"
   hard_limit="$(vps_env_get "$file" AI_MONTHLY_HARD_LIMIT)"
+  acme_email="$(vps_env_get "$file" ACME_EMAIL)"
 
   if [[ -z "$domain" || "$domain" == "example.com" || "$domain" == *your-domain* ]]; then
     echo "Set a real SITE_DOMAIN in the production env file (domain only, no https://)." >&2
+    return 1
+  fi
+  if [[ "$domain" == *24dom-po-polockam.ru* ]]; then
+    echo "SITE_DOMAIN uses a misspelled POLKA host." >&2
+    return 1
+  fi
+  if [[ -z "$acme_email" || "$acme_email" != *@* || "$acme_email" == *@example.com || "$acme_email" == *replace-with* ]]; then
+    echo "Set a real ACME_EMAIL in the production env file for Let's Encrypt." >&2
     return 1
   fi
   if [[ ${#secret} -lt 32 || "$secret" == *replace-with* ]]; then
@@ -527,8 +536,8 @@ vps_validate_production_env_file() {
     echo "NEXT_PUBLIC_SITE_URL must be https://\$SITE_DOMAIN with no trailing slash." >&2
     return 1
   fi
-  if [[ -n "$auth_url" && "$auth_url" != "$site_url" ]]; then
-    echo "AUTH_URL must match NEXT_PUBLIC_SITE_URL." >&2
+  if [[ -z "$auth_url" || "$auth_url" != "$site_url" ]]; then
+    echo "AUTH_URL must match NEXT_PUBLIC_SITE_URL and must not include /app." >&2
     return 1
   fi
   if [[ "$mailbox" == "true" ]]; then
@@ -544,7 +553,17 @@ vps_validate_production_env_file() {
 }
 
 vps_compose() {
-  docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" "$@"
+  # Progress lines must not land on stdout: backup/restore pipe tar and pg_dump through compose.
+  # Host AUTH_URL must not override the env file during Compose interpolation.
+  local auth_url site_url
+  auth_url="$(vps_env_get "$ENV_FILE" AUTH_URL)"
+  site_url="$(vps_env_get "$ENV_FILE" NEXT_PUBLIC_SITE_URL)"
+  if [[ -n "$auth_url" ]]; then
+    AUTH_URL="$auth_url" NEXT_PUBLIC_SITE_URL="${site_url:-$NEXT_PUBLIC_SITE_URL}" \
+      docker compose --progress quiet -f "$COMPOSE_FILE" --env-file "$ENV_FILE" "$@"
+  else
+    docker compose --progress quiet -f "$COMPOSE_FILE" --env-file "$ENV_FILE" "$@"
+  fi
 }
 
 vps_postgres_running() {
@@ -705,7 +724,7 @@ vps_extract_media() {
     return
   fi
   vps_compose run --rm --no-deps -T --entrypoint sh app -lc '
-    set -euo pipefail
+    set -eu
     test -d /app/data/media
     staging=$(mktemp -d /app/data/media/.restore-staging.XXXXXX)
     tar -xzf - -C "$staging"

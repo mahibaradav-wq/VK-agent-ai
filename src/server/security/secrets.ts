@@ -31,6 +31,60 @@ export function assertProductionCabinetGuards() {
   }
 }
 
+function databaseHost(url: string) {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return "";
+  }
+}
+
+function databaseName(url: string) {
+  try {
+    return decodeURIComponent(new URL(url).pathname.replace(/^\//, ""));
+  } catch {
+    return "";
+  }
+}
+
+// Isolated staging may keep the local mailbox, but it must not look like production
+// and must not enable live publishing or paid AI.
+export function assertStagingGuards(env: Record<string, string | undefined> = process.env) {
+  assertAuthSecret(env.AUTH_SECRET);
+  const token = env.TOKEN_ENCRYPTION_KEY?.trim() ?? "";
+  const secret = env.AUTH_SECRET?.trim() ?? "";
+  if (token.length < 32) {
+    throw new Error("TOKEN_ENCRYPTION_KEY обязателен на staging и должен содержать минимум 32 символа.");
+  }
+  if (token === secret) {
+    throw new Error("TOKEN_ENCRYPTION_KEY должен отличаться от AUTH_SECRET.");
+  }
+  if (env.POLKA_STAGING !== "true") {
+    throw new Error("Staging guards требуют POLKA_STAGING=true.");
+  }
+  if (env.SOCIAL_PUBLISH_LIVE === "true") {
+    throw new Error("SOCIAL_PUBLISH_LIVE нельзя включать на staging.");
+  }
+  if (env.AI_LIVE_ENABLED === "true") {
+    throw new Error("AI_LIVE_ENABLED нельзя включать на staging.");
+  }
+  const dbUrl = env.DATABASE_URL?.trim() ?? "";
+  const host = databaseHost(dbUrl);
+  const name = databaseName(dbUrl);
+  if (host !== "postgres" && host !== "localhost" && host !== "127.0.0.1") {
+    throw new Error("Staging DATABASE_URL должен указывать на локальный или compose PostgreSQL.");
+  }
+  if (name !== "polka_staging") {
+    throw new Error("Staging DATABASE_URL должен использовать базу polka_staging.");
+  }
+  const publicHosts = [env.AUTH_URL, env.NEXT_PUBLIC_SITE_URL, env.SITE_DOMAIN]
+    .map((value) => value?.trim() ?? "")
+    .join(" ");
+  if (publicHosts.includes("24dom-po-polochkam.ru") || publicHosts.includes("24dom-po-polockam.ru")) {
+    throw new Error("Staging не должен использовать production-домен POLKA.");
+  }
+}
+
 export function assertNoSecretLeak(text: string, label = "response") {
   if (SECRET_LEAK_RE.test(text)) {
     throw new Error(`${label} содержит секрет или шаблон секрета.`);

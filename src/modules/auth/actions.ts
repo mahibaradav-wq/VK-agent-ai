@@ -3,12 +3,17 @@
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 
-import { signIn, signOut } from "@/auth";
+import { auth, signIn, signOut } from "@/auth";
 import { createAuthService } from "@/modules/auth/auth-service";
 import { storeDevMail } from "@/server/mail/dev-mailbox";
 import { prisma } from "@/server/db/prisma";
 import { publicSiteUrl } from "@/lib/public-url";
-import { AUTH_RATE_LIMITS, consumeRateLimit, trustedClientAddress } from "@/server/security/rate-limit";
+import {
+  AUTH_RATE_LIMITS,
+  consumeRateLimit,
+  registerRateLimit,
+  trustedClientAddress,
+} from "@/server/security/rate-limit";
 
 export type AuthFormState = {
   status: "idle" | "invalid" | "success";
@@ -38,11 +43,8 @@ async function clientKey(kind: string, extra = "") {
 }
 
 export async function registerUser(_prev: AuthFormState, formData: FormData): Promise<AuthFormState> {
-  const gate = consumeRateLimit(
-    await clientKey("register"),
-    AUTH_RATE_LIMITS.register.limit,
-    AUTH_RATE_LIMITS.register.windowMs,
-  );
+  const registerLimit = registerRateLimit();
+  const gate = consumeRateLimit(await clientKey("register"), registerLimit.limit, registerLimit.windowMs);
   if (!gate.ok) {
     return rateLimited;
   }
@@ -81,6 +83,15 @@ export async function loginUser(_prev: AuthFormState, formData: FormData): Promi
 }
 
 export async function logoutUser() {
+  const session = await auth();
+  if (session?.user?.id) {
+    await prisma.user
+      .update({
+        where: { id: session.user.id },
+        data: { sessionVersion: { increment: 1 } },
+      })
+      .catch(() => undefined);
+  }
   await signOut({ redirectTo: "/" });
 }
 

@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 
 import { securityHeaders } from "@/server/security/headers";
-import { SECRET_LEAK_RE, assertAuthSecret, assertNoSecretLeak, assertProductionCabinetGuards } from "@/server/security/secrets";
+import {
+  SECRET_LEAK_RE,
+  assertAuthSecret,
+  assertNoSecretLeak,
+  assertProductionCabinetGuards,
+  assertStagingGuards,
+} from "@/server/security/secrets";
 
 describe("security invariants", () => {
   it("requires a non-placeholder AUTH_SECRET", () => {
@@ -47,6 +53,40 @@ describe("security invariants", () => {
       restoreEnv("AI_LIVE_ENABLED", previous.live);
       restoreEnv("AI_MONTHLY_HARD_LIMIT", previous.limit);
     }
+  });
+
+  it("keeps staging isolated from live publish, paid AI, and foreign databases", () => {
+    const safe = {
+      POLKA_STAGING: "true",
+      AUTH_SECRET: "a".repeat(32),
+      TOKEN_ENCRYPTION_KEY: "b".repeat(32),
+      DATABASE_URL: "postgresql://polka:staging-pass@postgres:5432/polka_staging",
+      SOCIAL_PUBLISH_LIVE: "false",
+      AI_LIVE_ENABLED: "false",
+      AUTH_DEV_MAILBOX: "true",
+    };
+    expect(() => assertStagingGuards(safe)).not.toThrow();
+    expect(() => assertStagingGuards({ ...safe, SOCIAL_PUBLISH_LIVE: "true" })).toThrow(/SOCIAL_PUBLISH_LIVE/);
+    expect(() => assertStagingGuards({ ...safe, AI_LIVE_ENABLED: "true" })).toThrow(/AI_LIVE_ENABLED/);
+    expect(() =>
+      assertStagingGuards({
+        ...safe,
+        DATABASE_URL: "postgresql://polka:staging-pass@db.example:5432/polka_staging",
+      }),
+    ).toThrow(/PostgreSQL/);
+    expect(() =>
+      assertStagingGuards({
+        ...safe,
+        DATABASE_URL: "postgresql://polka:staging-pass@postgres:5432/polka_social",
+      }),
+    ).toThrow(/polka_staging/);
+    expect(() => assertStagingGuards({ ...safe, POLKA_STAGING: "false" })).toThrow(/POLKA_STAGING/);
+    expect(() =>
+      assertStagingGuards({
+        ...safe,
+        AUTH_URL: "https://24dom-po-polochkam.ru",
+      }),
+    ).toThrow(/production-домен/);
   });
 
   it("declares clickjacking and CSP headers", () => {

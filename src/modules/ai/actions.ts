@@ -6,6 +6,7 @@ import { redirect } from "next/navigation";
 import { auth } from "@/auth";
 import { AccessError } from "@/modules/access/permissions";
 import { createAiService } from "@/modules/ai/ai-service";
+import { VideoEncodingError } from "@/modules/ai/video-encode";
 import { createAiConnectionService } from "@/modules/ai/provider-service";
 import { persistStudioDraftFromForm } from "@/modules/posts/studio-draft";
 import { prisma } from "@/server/db/prisma";
@@ -32,6 +33,19 @@ async function requireUserId() {
 function readField(formData: FormData, name: string) {
   const value = formData.get(name);
   return typeof value === "string" ? value.trim() : "";
+}
+
+function videoEncodingMessage(error: VideoEncodingError) {
+  switch (error.reason) {
+    case "FFMPEG_MISSING":
+      return "Видеокодирование недоступно: инструменты обработки ролика не настроены на сервере.";
+    case "ENCODE_TIMEOUT":
+      return "Кодирование ролика заняло слишком много времени. Попробуйте сократить длительность или повторить.";
+    case "FFMPEG_FAILED":
+      return "Не удалось закодировать ролик. Попробуйте повторить генерацию визуала.";
+    case "INVALID_MP4":
+      return "Сформированный ролик оказался пустым или некорректным. Попробуйте повторить генерацию.";
+  }
 }
 
 export async function generateAi(_prev: AiFormState, formData: FormData): Promise<AiFormState> {
@@ -162,7 +176,12 @@ export async function composeAgentPost(_prev: AiFormState, formData: FormData): 
       mediaId: result.mediaId,
     };
   } catch (error) {
-    const message = error instanceof AccessError ? error.message : "Не удалось создать пост с визуалом.";
+    const message =
+      error instanceof VideoEncodingError
+        ? videoEncodingMessage(error)
+        : error instanceof AccessError
+          ? error.message
+          : "Не удалось создать пост с визуалом.";
     return { status: "invalid", message };
   }
 }
@@ -200,7 +219,12 @@ export async function reviseStudioCard(_prev: AiFormState, formData: FormData): 
       body: version?.body,
     };
   } catch (error) {
-    const message = error instanceof AccessError ? error.message : "Не удалось поправить карточку.";
+    const message =
+      error instanceof VideoEncodingError
+        ? videoEncodingMessage(error)
+        : error instanceof AccessError
+          ? error.message
+          : "Не удалось поправить карточку.";
     return { status: "invalid", message };
   }
 }

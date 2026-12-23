@@ -1,8 +1,10 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { cookies } from "next/headers";
 
 import { auth } from "@/auth";
+import { PROJECT_COOKIE, getAppContext } from "@/modules/access/app-context";
 import { AccessError } from "@/modules/access/permissions";
 import { createProjectService } from "@/modules/projects/project-service";
 import { prisma } from "@/server/db/prisma";
@@ -27,11 +29,24 @@ function readField(formData: FormData, name: string) {
 
 export async function createProject(_prev: ProjectFormState, formData: FormData): Promise<ProjectFormState> {
   try {
-    await createProjectService(prisma).create(await requireUserId(), readField(formData, "workspaceId"), {
+    const userId = await requireUserId();
+    const cookieStore = await cookies();
+    const requestedProjectId = cookieStore.get(PROJECT_COOKIE)?.value?.trim() || "";
+    const { projects } = await getAppContext(userId);
+    const cookieValid = Boolean(requestedProjectId && projects.some((item) => item.id === requestedProjectId));
+    const project = await createProjectService(prisma).create(userId, readField(formData, "workspaceId"), {
       name: readField(formData, "name"),
       description: readField(formData, "description"),
       color: readField(formData, "color"),
     });
+    if (!cookieValid) {
+      cookieStore.set(PROJECT_COOKIE, project.id, {
+        httpOnly: true,
+        sameSite: "lax",
+        path: "/",
+        secure: process.env.NODE_ENV === "production",
+      });
+    }
     revalidatePath("/app");
     revalidatePath("/app/projects");
     return { status: "success", message: "Проект создан." };
@@ -53,7 +68,10 @@ export async function updateProject(_prev: ProjectFormState, formData: FormData)
         color: readField(formData, "color"),
       },
     );
+    revalidatePath("/app");
     revalidatePath("/app/projects");
+    revalidatePath("/app/calendar");
+    revalidatePath("/app/connections");
     return { status: "success", message: "Проект обновлён." };
   } catch (error) {
     const message = error instanceof AccessError ? error.message : "Не удалось обновить проект.";

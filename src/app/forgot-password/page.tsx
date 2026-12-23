@@ -5,20 +5,26 @@ import { PageHeader } from "@/components/marketing/page-header";
 import { Container } from "@/components/ui/container";
 import { createPageMetadata } from "@/lib/metadata";
 import { requestPasswordReset } from "@/modules/auth/actions";
+import { isDevMailboxEnabled } from "@/server/mail/dev-mailbox";
 
 export const metadata = createPageMetadata({
   title: "Восстановление пароля",
-  description: "Запрос сброса пароля Polka Social. Ссылка появляется в локальном почтовом стенде, письмо во внешнюю почту не отправляется.",
+  description: "Запрос сброса пароля Polka Social. Если аккаунт есть, ссылка приходит выбранным способом доставки.",
   path: "/forgot-password",
 });
 
 export default function ForgotPasswordPage() {
+  const mailbox = isDevMailboxEnabled();
   return (
     <>
       <PageHeader
         eyebrow="Восстановление"
-        title="Сброс пароля через локальный стенд"
-        description="Мы не сообщаем, что письмо ушло на почту. Если аккаунт есть, ссылка появится в /dev/mailbox."
+        title={mailbox ? "Сброс пароля через локальный стенд" : "Сброс пароля"}
+        description={
+          mailbox
+            ? "Мы не сообщаем, что письмо ушло на почту. Если аккаунт есть, ссылка появится в /dev/mailbox."
+            : "Мы не сообщаем, существует ли аккаунт. Если он есть и почта настроена, ссылка придёт на указанный email."
+        }
       />
       <Container className="max-w-xl pb-20">
         <SetupForm

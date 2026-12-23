@@ -119,10 +119,15 @@ export function createProjectService(db: PrismaClient) {
       await access.requirePermission(userId, workspaceId, "project.update");
       await loadBoundProject(workspaceId, projectId);
 
+      const name = input.name?.trim();
+      if (name !== undefined && name.length < 2) {
+        throw new AccessError(403, "Название проекта должно содержать минимум 2 символа.");
+      }
+
       return db.project.update({
         where: { id: projectId },
         data: {
-          name: input.name?.trim(),
+          name,
           description: input.description?.trim(),
           color: input.color?.trim(),
         },

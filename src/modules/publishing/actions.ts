@@ -76,6 +76,36 @@ export async function enqueuePost(_prev: PublishFormState, formData: FormData): 
   }
 }
 
+function readBoolField(formData: FormData, name: string) {
+  const value = readField(formData, name);
+  return value === "1" || value === "true" || value === "on";
+}
+
+export async function authorizeManualResendPost(
+  _prev: PublishFormState,
+  formData: FormData,
+): Promise<PublishFormState> {
+  const postId = readField(formData, "postId");
+  try {
+    const userId = await requireUserId();
+    const result = await createPublishService(prisma).authorizeManualResend(userId, readField(formData, "workspaceId"), {
+      targetId: readField(formData, "targetId"),
+      publishAttemptId: readField(formData, "publishAttemptId"),
+      checkedPlatformAbsence: readBoolField(formData, "checkedPlatformAbsence"),
+      acknowledgeDuplicateRisk: readBoolField(formData, "acknowledgeDuplicateRisk"),
+    });
+    revalidatePublish(postId);
+    return {
+      status: "success",
+      message: `Повтор для ${result.platform} разрешён. Поставьте публикацию в очередь — отправится только разрешённая цель.`,
+    };
+  } catch (error) {
+    const message =
+      error instanceof AccessError ? error.message : "Не удалось разрешить повторную отправку.";
+    return { status: "invalid", message };
+  }
+}
+
 export async function confirmManualVkPost(_prev: PublishFormState, formData: FormData): Promise<PublishFormState> {
   const postId = readField(formData, "postId");
   try {

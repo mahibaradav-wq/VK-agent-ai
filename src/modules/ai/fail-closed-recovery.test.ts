@@ -730,4 +730,36 @@ describe("PR72: spool parent chain fsync survives a process restart", () => {
     expect(summary).toMatchObject({ scanned: 2, recovered: 2, failed: 0 });
     expect(await readdir(spoolDir)).toEqual([]);
   });
+
+  it("quarantines spool entries whose workspace no longer exists instead of retrying forever", async () => {
+    const spoolDir = await makeSpoolDir();
+    const settlementId = `p29orphan${Date.now()}`;
+    await writeFile(
+      path.join(spoolDir, `${settlementId}.json`),
+      JSON.stringify({
+        version: 1,
+        settlementId,
+        workspaceId: "missingworkspacep29orphan",
+        metric: USAGE_METRICS.ai,
+        periodStart: new Date().toISOString(),
+        overage: 2,
+        attempts: 1,
+        charged: 3,
+        reserved: 1,
+        createdAt: new Date().toISOString(),
+        lastAttemptAt: new Date().toISOString(),
+        lastError: "workspace removed",
+        sourceError: null,
+      }),
+      { mode: 0o600 },
+    );
+
+    const summary = await recoverPendingOverageSettlements(prisma, { spoolDir });
+    expect(summary).toMatchObject({ scanned: 1, recovered: 0, failed: 0, skipped: 1 });
+    expect(await readdir(spoolDir)).toEqual(["orphaned"]);
+    expect(await readdir(path.join(spoolDir, "orphaned"))).toEqual([`${settlementId}.json`]);
+
+    const again = await recoverPendingOverageSettlements(prisma, { spoolDir });
+    expect(again).toMatchObject({ scanned: 0, recovered: 0, failed: 0, skipped: 0 });
+  });
 });

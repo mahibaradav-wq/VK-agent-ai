@@ -25,6 +25,14 @@ function readField(formData: FormData, name: string) {
   return typeof value === "string" ? value.trim() : "";
 }
 
+function requireProjectId(formData: FormData) {
+  const projectId = readField(formData, "projectId");
+  if (!projectId) {
+    throw new AccessError(400, "Сначала выберите проект.");
+  }
+  return projectId;
+}
+
 function revalidateSocial() {
   revalidatePath("/app/social-accounts");
   revalidatePath("/app/posts");
@@ -42,7 +50,7 @@ export async function createSetupAccount(_prev: SocialFormState, formData: FormD
       {
         platform: readField(formData, "platform"),
         displayName: readField(formData, "displayName"),
-        projectId: readField(formData, "projectId") || undefined,
+        projectId: requireProjectId(formData),
         password: readField(formData, "password"),
       },
     );
@@ -67,7 +75,7 @@ export async function connectVk(_prev: SocialFormState, formData: FormData): Pro
         photoToken: readField(formData, "photoToken"),
         source: readField(formData, "source"),
         displayName: readField(formData, "displayName"),
-        projectId: readField(formData, "projectId") || undefined,
+        projectId: requireProjectId(formData),
         accountId: readField(formData, "accountId") || undefined,
         password: readField(formData, "password"),
       },
@@ -94,7 +102,7 @@ export async function connectTelegram(_prev: SocialFormState, formData: FormData
         token: readField(formData, "botToken"),
         chatId: readField(formData, "chatId"),
         displayName: readField(formData, "displayName"),
-        projectId: readField(formData, "projectId") || undefined,
+        projectId: requireProjectId(formData),
         accountId: readField(formData, "accountId") || undefined,
         password: readField(formData, "password"),
       },
@@ -118,7 +126,7 @@ export async function bindTelegramChannel(_prev: SocialFormState, formData: Form
       {
         accountId: readField(formData, "accountId"),
         chatId: readField(formData, "chatId"),
-        projectId: readField(formData, "projectId") || undefined,
+        projectId: requireProjectId(formData),
         password: readField(formData, "password"),
       },
     );

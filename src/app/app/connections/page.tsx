@@ -35,7 +35,9 @@ export default async function ConnectionsPage() {
   const ai = createAiService(prisma);
   const status = await ai.workspaceStatus(session.user.id, activeMembership.workspaceId);
   const accounts = await createSocialService(prisma).list(session.user.id, activeMembership.workspaceId);
-  const watch = await createWatchService(prisma).credential(session.user.id, activeMembership.workspaceId);
+  const watch = activeProject
+    ? await createWatchService(prisma).credential(session.user.id, activeMembership.workspaceId, activeProject.id)
+    : { connected: false, status: "requires_setup", lastError: null };
   const partners = activeProject
     ? await createProductService(prisma).listPartners(session.user.id, activeMembership.workspaceId, activeProject.id)
     : [];
@@ -58,6 +60,7 @@ export default async function ConnectionsPage() {
         />
         <VkWatchKeyCard
           workspaceId={activeMembership.workspaceId}
+          projectId={activeProject?.id}
           canConnect={hasPermission(activeMembership.role, "social.connect")}
           credential={watch}
         />

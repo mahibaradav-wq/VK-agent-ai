@@ -1,8 +1,8 @@
-export function ideaToAgentPrompt(item: string) {
+export function ideaToAgentPrompt(item: string, projectName = "наше сообщество") {
   const [titlePart, why, hook] = item.split("||").map((part) => part.trim());
   const title = titlePart || "Идея из VK";
   return [
-    "Напиши готовый пост на стену ВКонтакте для сообщества «Дом по полочкам».",
+    `Напиши готовый пост на стену ВКонтакте для сообщества «${projectName.trim() || "наше сообщество"}».`,
     "Это бриф идеи, а не готовый текст: раскрой тему своими словами.",
     "Не копируй чужие посты, не обещай скидки, охваты и что материал уже опубликован.",
     `Тема: ${title}`,
@@ -14,9 +14,9 @@ export function ideaToAgentPrompt(item: string) {
     .join("\n");
 }
 
-export function watchIdeaAgentHref(item: string) {
+export function watchIdeaAgentHref(item: string, projectName = "наше сообщество") {
   const params = new URLSearchParams({
-    prompt: ideaToAgentPrompt(item),
+    prompt: ideaToAgentPrompt(item, projectName),
     platform: "vk",
   });
   return `/app/studio?${params.toString()}#agent-brief`;

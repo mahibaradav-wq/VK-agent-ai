@@ -10,6 +10,7 @@ import { createPageMetadata } from "@/lib/metadata";
 import { AccessError } from "@/modules/access/permissions";
 import { createCollaborationService } from "@/modules/collaboration/collaboration-service";
 import { prisma } from "@/server/db/prisma";
+import { isDevMailboxEnabled } from "@/server/mail/dev-mailbox";
 
 export const metadata = createPageMetadata({
   title: "Приглашение",
@@ -25,6 +26,7 @@ export default async function AcceptInvitePage({
   const params = await searchParams;
   const token = typeof params.token === "string" ? params.token : "";
   const session = await auth();
+  const mailbox = isDevMailboxEnabled();
 
   let peek: { email: string; role: string; workspaceName: string } | null = null;
   let peekError = "";
@@ -39,7 +41,11 @@ export default async function AcceptInvitePage({
       <PageHeader
         eyebrow="Команда"
         title="Приглашение в пространство"
-        description="Письмо лежит в локальном почтовом стенде. Внешняя почта не используется."
+        description={
+          mailbox
+            ? "Письмо лежит в локальном почтовом стенде. Внешняя почта не используется."
+            : "Откройте ссылку из письма с приглашением."
+        }
       />
       <Container className="max-w-xl pb-20">
         {peekError ? <StatusBanner tone="warning">{peekError}</StatusBanner> : null}
@@ -50,7 +56,8 @@ export default async function AcceptInvitePage({
             </p>
             {!session?.user?.id ? (
               <StatusBanner tone="info">
-                Войдите или зарегистрируйтесь с адресом {peek.email}, подтвердите email и снова откройте ссылку из стенда.
+                Войдите или зарегистрируйтесь с адресом {peek.email}, подтвердите email и снова откройте ссылку
+                {mailbox ? " из стенда" : " из письма"}.
                 <span className="mt-2 flex gap-4">
                   <Link href="/login" className="font-semibold text-brand-dark">
                     Войти
