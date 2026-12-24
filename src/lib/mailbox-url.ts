@@ -7,24 +7,34 @@ export function isAutomatedMailboxAddress(email?: string | null) {
   return value.endsWith(`@${AUTOMATED_MAILBOX_DOMAIN}`);
 }
 
+function safeMailboxPath(path: string) {
+  if (!path.startsWith("/") || path.startsWith("//") || path.includes("\\") || path.includes("://")) {
+    return "";
+  }
+  return path;
+}
+
 export function mailboxActionUrl(raw?: string | null) {
   if (!raw?.trim()) {
     return "";
   }
   const value = raw.trim();
   if (value.startsWith("/")) {
-    return value;
+    return safeMailboxPath(value);
   }
   try {
     const parsed = new URL(value);
-    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return "";
+    }
+    return safeMailboxPath(`${parsed.pathname}${parsed.search}${parsed.hash}`);
   } catch {
     const match = MAIL_PATHS.find((path) => value.includes(path));
     if (!match) {
       return "";
     }
     const fromPath = value.slice(value.indexOf(match));
-    return fromPath.startsWith("/") ? fromPath : `/${fromPath}`;
+    return safeMailboxPath(fromPath.startsWith("/") ? fromPath : `/${fromPath}`);
   }
 }
 
