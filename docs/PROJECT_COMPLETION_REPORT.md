@@ -30,7 +30,7 @@
 | `main` SHA | `02e1c464bcb5ce54a00dce3cd33388635b5a3736` |
 | Предыдущий `main` | `621ff76a6bb7129e04b621da8e4191a5cf5c4075` (после PR #85, до merge PR #86) |
 | PR #85 | Слит 2026-12-23T21:29:41Z. Head `07258178d36c4f489db7de03f82d4ce03aefbe45` |
-| GitHub CI Test на текущем `main` `02e1c46` | **in progress** на момент актуализации, run [51634191632](https://github.com/mahibaradav-wq/VK-agent-ai/actions/runs/51634191632). Установка, Prisma generate/migrate, typecheck и lint прошли; `npm test` выполняется. |
+| GitHub CI Test на текущем `main` `02e1c46` | **success**, run [51634191632](https://github.com/mahibaradav-wq/VK-agent-ai/actions/runs/51634191632), job Test, 17:26:12–17:33:08 UTC. VPS readiness на push в `main` не запускается. |
 | GitHub CI Test на PR #85 `0725817` | **success**, [run 51438173536](https://github.com/mahibaradav-wq/VK-agent-ai/actions/runs/51438173536) |
 | GitHub VPS readiness на PR #85 `0725817` | **success**, [run 51438173390](https://github.com/mahibaradav-wq/VK-agent-ai/actions/runs/51438173390) |
 | VPS readiness на push в `main` | Не запускается: workflow только `pull_request` и `workflow_dispatch` |
@@ -230,9 +230,9 @@ Playwright 39 тестов прошли на локальном стенде `62
 
 - PR #85: Test и VPS readiness зелёные на `0725817` до merge
 - PR #86: Test и VPS readiness зелёные на `48594db` до merge
-- После merge PR #86: CI на `main` `02e1c46` запущен; итоговый статус ещё не получен
+- После merge PR #86: CI Test на `main` `02e1c46` завершился **success**, run [51634191632](https://github.com/mahibaradav-wq/VK-agent-ai/actions/runs/51634191632)
 - VPS readiness на самом merge-коммите `main` GitHub не гоняет
-- Локальный эквивалент VPS readiness на `621ff76` выполнен и зелёный, включая Playwright и Docker image
+- Локальный эквивалент VPS readiness на `621ff76` выполнен и зелёный, включая Playwright и Docker image; это исторический прогон, не повтор на `02e1c46`
 
 ---
 
@@ -251,7 +251,7 @@ Playwright 39 тестов прошли на локальном стенде `62
 - `HEAD` = `origin/main` = `02e1c464bcb5ce54a00dce3cd33388635b5a3736`
 - Lease fencing, unknown-outcome parking и paid AI gate присутствуют
 - PR [#86](https://github.com/mahibaradav-wq/VK-agent-ai/pull/86) слит; файл отчёта присутствует на `main`
-- GitHub CI Test на merge commit `02e1c46`: run [51634191632](https://github.com/mahibaradav-wq/VK-agent-ai/actions/runs/51634191632) выполнялся на момент актуализации; Prisma, typecheck и lint прошли, unit/integration tests ещё выполнялись
+- GitHub CI Test на merge commit `02e1c46`: **success**, run [51634191632](https://github.com/mahibaradav-wq/VK-agent-ai/actions/runs/51634191632)
 - GitHub Test и VPS readiness на PR #86 head `48594db`: success (runs указаны в разделе 2)
 - Production VPS, DNS, firewall, backup restore на живом сервере: не проверялись
 
@@ -263,7 +263,7 @@ Playwright 39 тестов прошли на локальном стенде `62
 2. Отдельно решить `npm audit` findings без слепого `--force`.
 3. Production deploy, SSH, секреты, DNS, живые VK/Telegram, почта и платежи — только после явного подтверждения.
 4. Проверить, что на production выключен `AUTH_DEV_MAILBOX`.
-5. PR #86 уже влит; дополнительных действий для появления отчёта на `main` не требуется. Перед следующим релизным решением дождаться завершения CI на merge commit `02e1c46`.
+5. PR #86 уже влит; дополнительных действий для появления отчёта на `main` не требуется. CI Test на merge commit `02e1c46` завершился успешно.
 
 ---
 
