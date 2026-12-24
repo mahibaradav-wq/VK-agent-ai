@@ -18,6 +18,13 @@ describe("mailboxActionUrl", () => {
     expect(mailboxToken("https://example.test/verify-email?token=secret")).toBe("secret");
     expect(mailboxToken("/reset-password?token=secret")).toBe("secret");
   });
+
+  it("rejects protocol-relative and script URLs instead of leaving the site", () => {
+    expect(mailboxActionUrl("//evil.example/phish")).toBe("");
+    expect(mailboxActionUrl("/\\evil.example")).toBe("");
+    expect(mailboxActionUrl("javascript:alert(1)")).toBe("");
+    expect(mailboxActionUrl("https://evil.example//phish")).toBe("");
+  });
 });
 
 describe("isAutomatedMailboxAddress", () => {
