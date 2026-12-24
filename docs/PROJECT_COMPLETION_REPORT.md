@@ -252,7 +252,7 @@ Playwright 39 тестов прошли на локальном стенде `62
 - Lease fencing, unknown-outcome parking и paid AI gate присутствуют
 - PR [#86](https://github.com/mahibaradav-wq/VK-agent-ai/pull/86) слит; файл отчёта присутствует на `main`
 - GitHub CI Test на merge commit `02e1c46`: run [51634191632](https://github.com/mahibaradav-wq/VK-agent-ai/actions/runs/51634191632) выполнялся на момент актуализации; Prisma, typecheck и lint прошли, unit/integration tests ещё выполнялись
-- GitHub Test и VPS readiness на PR #86 head `67eaca9`: success
+- GitHub Test и VPS readiness на PR #86 head `48594db`: success (runs указаны в разделе 2)
 - Production VPS, DNS, firewall, backup restore на живом сервере: не проверялись
 
 ---
