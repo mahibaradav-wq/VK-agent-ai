@@ -96,6 +96,11 @@ if [[ "$restore_ok" != true ]]; then
   exit 1
 fi
 
+if [[ "${RESTORE_KEEP_STOPPED:-}" == "YES" ]]; then
+  echo "Restore completed. Application and worker stay stopped until the matching image is started."
+  exit 0
+fi
+
 if [[ "${VPS_RUNTIME:-compose}" == "probe" ]]; then
   vps_mark_service app running
   vps_mark_service worker running

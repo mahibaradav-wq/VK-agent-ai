@@ -590,6 +590,123 @@ assert_file_missing "--plan missing-ref did not create state dir" "$plan_state_d
 assert_ok "vps-rollback --plan A" bash scripts/vps-rollback.sh --plan A
 assert_ok "vps-rollback --plan B" bash scripts/vps-rollback.sh --plan B
 
+# Isolated rollback apply: stub docker, temp git repo, no production volumes.
+ROLLBACK_ROOT="$WORK/rollback-app"
+mkdir -p "$ROLLBACK_ROOT/scripts/lib" "$ROLLBACK_ROOT/.vps-state" "$WORK/rollback-bin"
+cp scripts/vps-rollback.sh scripts/restore-vps.sh "$ROLLBACK_ROOT/scripts/"
+cp scripts/lib/vps-common.sh "$ROLLBACK_ROOT/scripts/lib/"
+cp docker-compose.prod.yml "$ROLLBACK_ROOT/docker-compose.prod.yml"
+cp "$ENV_PROBE" "$ROLLBACK_ROOT/.env.production"
+git -C "$ROLLBACK_ROOT" init -q
+git -C "$ROLLBACK_ROOT" config user.email "probe@example.test"
+git -C "$ROLLBACK_ROOT" config user.name "probe"
+echo old >"$ROLLBACK_ROOT/VERSION"
+git -C "$ROLLBACK_ROOT" add VERSION
+git -C "$ROLLBACK_ROOT" commit -q -m "old"
+old_sha="$(git -C "$ROLLBACK_ROOT" rev-parse HEAD)"
+echo new >"$ROLLBACK_ROOT/VERSION"
+git -C "$ROLLBACK_ROOT" add VERSION
+git -C "$ROLLBACK_ROOT" commit -q -m "new"
+new_sha="$(git -C "$ROLLBACK_ROOT" rev-parse HEAD)"
+printf '%s\n' "$old_sha" >"$ROLLBACK_ROOT/.vps-state/previous-sha"
+DOCKER_LOG="$WORK/rollback-docker.log"
+: >"$DOCKER_LOG"
+cat >"$WORK/rollback-bin/docker" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >>"$DOCKER_LOG"
+if [[ "\$1" == "info" ]]; then
+  exit 0
+fi
+if [[ "\$1" == "image" && "\$2" == "inspect" ]]; then
+  if [[ "\${ROLLBACK_PREV_IMAGE:-present}" == "missing" ]]; then
+    exit 1
+  fi
+  exit 0
+fi
+exit 0
+EOF
+chmod +x "$WORK/rollback-bin/docker"
+
+# Probe restore files for scenario B, still isolated.
+rb_dump="$BACKUP/polka-db-20261224T000000Z.dump"
+rb_media="$BACKUP/polka-media-20261224T000000Z.tar.gz"
+rb_manifest="$BACKUP/polka-20261224T000000Z.sha256"
+# Reuse the latest successful probe backup set if present; otherwise skip is a fail.
+if [[ ! -f "$dump" || ! -f "$media" || ! -f "$manifest" ]]; then
+  log_fail "rollback apply tests need the earlier probe backup set"
+else
+  rb_dump="$dump"
+  rb_media="$media"
+  rb_manifest="$manifest"
+fi
+
+assert_ok "rollback --apply A retags previous image and checks health" \
+  env PATH="$WORK/rollback-bin:$PATH" VPS_RUNTIME=compose VPS_APP_DIR="$ROLLBACK_ROOT" \
+  COMPOSE_FILE="$ROLLBACK_ROOT/docker-compose.prod.yml" ENV_FILE="$ROLLBACK_ROOT/.env.production" \
+  VPS_STATE_DIR="$ROLLBACK_ROOT/.vps-state" HEALTHCHECK_ATTEMPTS=1 HEALTHCHECK_INTERVAL_SECONDS=1 \
+  bash "$ROLLBACK_ROOT/scripts/vps-rollback.sh" --apply A
+if [[ "$(git -C "$ROLLBACK_ROOT" rev-parse HEAD)" == "$old_sha" ]]; then
+  log_pass "rollback A checked out previous SHA"
+else
+  log_fail "rollback A did not check out previous SHA"
+fi
+if grep -q 'tag polka-social:prod-prev polka-social:prod' "$DOCKER_LOG"; then
+  log_pass "rollback A retagged prod-prev"
+else
+  log_fail "rollback A did not retag prod-prev"
+fi
+if grep -q 'up -d app worker caddy' "$DOCKER_LOG"; then
+  log_pass "rollback A started app worker caddy"
+else
+  log_fail "rollback A did not start services"
+fi
+
+git -C "$ROLLBACK_ROOT" checkout -q "$new_sha"
+: >"$DOCKER_LOG"
+: >"$STATE/app.running"
+: >"$STATE/worker.running"
+assert_ok "rollback --apply B restores, keeps writers stopped, then starts previous image" \
+  env PATH="$WORK/rollback-bin:$PATH" VPS_RUNTIME=compose VPS_APP_DIR="$ROLLBACK_ROOT" \
+  COMPOSE_FILE="$ROLLBACK_ROOT/docker-compose.prod.yml" ENV_FILE="$ROLLBACK_ROOT/.env.production" \
+  VPS_STATE_DIR="$ROLLBACK_ROOT/.vps-state" HEALTHCHECK_ATTEMPTS=1 HEALTHCHECK_INTERVAL_SECONDS=1 \
+  CONFIRM_RESTORE=YES RESTORE_CONFIRM=RESTORE \
+  DB_BACKUP="$rb_dump" MEDIA_BACKUP="$rb_media" BACKUP_MANIFEST="$rb_manifest" \
+  bash "$ROLLBACK_ROOT/scripts/vps-rollback.sh" --apply B
+if grep -q 'up -d app worker caddy' "$DOCKER_LOG"; then
+  log_pass "rollback B started previous stack after restore"
+else
+  log_fail "rollback B did not start previous stack"
+fi
+if grep -E 'up -d app worker$' "$DOCKER_LOG" >/dev/null; then
+  log_fail "rollback B restore started current writers before previous image"
+else
+  log_pass "rollback B restore kept writers stopped until previous image"
+fi
+if [[ "$(git -C "$ROLLBACK_ROOT" rev-parse HEAD)" == "$old_sha" ]]; then
+  log_pass "rollback B checked out previous SHA"
+else
+  log_fail "rollback B did not check out previous SHA"
+fi
+
+assert_fail "rollback --apply A without previous SHA" \
+  env PATH="$WORK/rollback-bin:$PATH" VPS_RUNTIME=compose VPS_APP_DIR="$ROLLBACK_ROOT" \
+  COMPOSE_FILE="$ROLLBACK_ROOT/docker-compose.prod.yml" ENV_FILE="$ROLLBACK_ROOT/.env.production" \
+  VPS_STATE_DIR="$WORK/missing-rollback-state" \
+  bash "$ROLLBACK_ROOT/scripts/vps-rollback.sh" --apply A
+
+: >"$DOCKER_LOG"
+printf '%s\n' "$old_sha" >"$ROLLBACK_ROOT/.vps-state/previous-sha"
+assert_ok "rollback --apply A rebuilds when prod-prev is missing" \
+  env PATH="$WORK/rollback-bin:$PATH" VPS_RUNTIME=compose ROLLBACK_PREV_IMAGE=missing VPS_APP_DIR="$ROLLBACK_ROOT" \
+  COMPOSE_FILE="$ROLLBACK_ROOT/docker-compose.prod.yml" ENV_FILE="$ROLLBACK_ROOT/.env.production" \
+  VPS_STATE_DIR="$ROLLBACK_ROOT/.vps-state" HEALTHCHECK_ATTEMPTS=1 HEALTHCHECK_INTERVAL_SECONDS=1 \
+  bash "$ROLLBACK_ROOT/scripts/vps-rollback.sh" --apply A
+if grep -q 'build app' "$DOCKER_LOG"; then
+  log_pass "rollback A rebuilt image without prod-prev"
+else
+  log_fail "rollback A did not rebuild missing prod-prev"
+fi
+
 assert_fail "vps-up rejects mailbox" \
   bash -c 'source scripts/lib/vps-common.sh && echo AUTH_DEV_MAILBOX=true >>'"$ENV_PROBE"' && vps_validate_production_env_file "'"$ENV_PROBE"'"'
 

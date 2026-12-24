@@ -191,7 +191,7 @@ flowchart LR
 | `/app/posts/[id]` | Редактор публикации |
 | `/app/ai` | AI-ассистент |
 | `/app/media` | Медиатека |
-| `/app/social-accounts` | Социальные аккаунты |
+| `/app/connections` | Социальные аккаунты и ключ ChatGPT (`/app/social-accounts` перенаправляет сюда) |
 | `/app/analytics` | Аналитика |
 | `/app/projects` | Проекты |
 | `/app/team` | Команда |
