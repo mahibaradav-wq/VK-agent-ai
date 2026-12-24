@@ -72,6 +72,6 @@ bash scripts/restore-vps.sh
 
 ## Ограничения
 
-- Compose-режим на этом агенте **BLOCKED**: Docker недоступен. Проверялся probe-режим с локальным PostgreSQL.
+- Compose-режим restore требует Docker на машине оператора. Изолированная проверка в CI и локальном `npm run test:vps` идёт в probe-режиме с локальным PostgreSQL, без production volumes.
 - Если dump уже применён, а распаковка медиа затем падает, база новая, файлы старые; сервисы остаются остановленными. Повтор того же backup или rollback B.
 - Restore не трогает `.env.production` и сертификаты Caddy.

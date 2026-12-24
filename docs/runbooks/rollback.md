@@ -18,8 +18,9 @@ bash scripts/vps-rollback.sh --plan B
 1. `docker compose -f docker-compose.prod.yml --env-file .env.production stop app worker`
 2. `git checkout` SHA из `.vps-state/previous-sha`
 3. `docker tag polka-social:prod-prev polka-social:prod` если образ есть
-4. `docker compose … up -d app worker caddy`
-5. `docker compose exec app node -e "fetch('http://127.0.0.1:3000/api/health')…"`
+4. Если тега `prod-prev` нет — `docker compose … build app` с уже checked-out SHA
+5. `docker compose … up -d app worker caddy`
+6. Health-check `/api/health`
 
 Не делать `prisma migrate deploy` и не restore БД.
 
@@ -31,22 +32,21 @@ bash scripts/vps-rollback.sh --plan B
 
 `git checkout` **недостаточен**: Prisma и PostgreSQL разъедутся.
 
-1. Остановить app/worker (restore делает это сам).
-2. Восстановить dump+media из копии, снятой непосредственно перед migrate:
+1. Восстановить dump+media из копии, снятой непосредственно перед migrate. `--apply B` передаёт `RESTORE_KEEP_STOPPED=YES`, поэтому restore не поднимает текущий (новый) образ на уже откатанной схеме:
 
 ```bash
-CONFIRM_RESTORE=YES RESTORE_CONFIRM=RESTORE \
+CONFIRM_RESTORE=YES RESTORE_CONFIRM=RESTORE RESTORE_KEEP_STOPPED=YES \
   DB_BACKUP=/opt/polka-social-backups/polka-db-….dump \
   MEDIA_BACKUP=/opt/polka-social-backups/polka-media-….tar.gz \
   BACKUP_MANIFEST=/opt/polka-social-backups/polka-….sha256 \
   bash scripts/restore-vps.sh
 ```
 
-3. `git checkout` предыдущего SHA.
-4. Вернуть `polka-social:prod-prev`, если тег есть.
-5. Health, вход, медиа, очередь.
+2. `git checkout` предыдущего SHA.
+3. Вернуть `polka-social:prod-prev`, если тег есть; иначе пересобрать образ.
+4. Запустить app/worker/caddy и проверить health, вход, медиа, очередь.
 
-`--apply B` требует те же переменные backup, что и restore.
+`--apply B` требует записанный `previous-sha` и те же переменные backup, что и restore.
 
 ## Медиа и БД
 
@@ -54,4 +54,4 @@ Backup всегда пара dump+tar с одним timestamp. Откатыва�
 
 ## Если нет `prod-prev`
 
-Собрать образ с предыдущего SHA: `docker compose build app` после `git checkout`. Это уже не мгновенный откат; backup БД всё равно нужен для сценария B.
+`--apply A` и `--apply B` сами вызывают `docker compose build app` после `git checkout`. Это уже не мгновенный откат; backup БД всё равно нужен для сценария B.

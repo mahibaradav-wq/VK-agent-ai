@@ -184,7 +184,13 @@ describe("production hosting stack", () => {
     expect(restoreScript).toContain("sha256sum --check");
     expect(restoreScript).toContain("Type RESTORE to continue");
     expect(restoreScript).toContain("vps_same_backup_set");
+    expect(restoreScript).toContain("RESTORE_KEEP_STOPPED");
     expect(commonScript).toContain(".restore-staging");
+    const rollback = read("scripts/vps-rollback.sh");
+    expect(rollback).toContain("RESTORE_KEEP_STOPPED=YES");
+    expect(rollback).toContain("restore_previous_image");
+    expect(rollback).toContain("wait_rollback_health");
+    expect(rollback).toContain("require_previous_sha");
   });
 
   it("hides commercial pricing and checkout from the personal-cabinet UI", () => {
