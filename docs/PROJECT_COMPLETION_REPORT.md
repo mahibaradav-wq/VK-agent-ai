@@ -1,8 +1,8 @@
 # POLKA Social — отчёт о завершении разработки и аудита
 
-Дата проверки: 23 декабря 2026, UTC.  
+Дата актуализации: 24 декабря 2026, UTC.  
 Репозиторий: `mahibaradav-wq/VK-agent-ai`.  
-Проверенный `main`: `621ff76a6bb7129e04b621da8e4191a5cf5c4075` (merge PR #85).
+Текущий `main`: `02e1c464bcb5ce54a00dce3cd33388635b5a3736` (merge PR #86). Исторические локальные проверки ниже относятся к SHA `621ff76` и не выдаются за повторный прогон на текущем `main`.
 
 Это фактический отчёт по выполненным проверкам. Он **не** объявляет production-запуск завершённым.
 
@@ -27,16 +27,16 @@
 
 | Поле | Значение |
 |---|---|
-| `main` SHA | `621ff76a6bb7129e04b621da8e4191a5cf5c4075` |
-| Предыдущий `main` | `f4009fb0a4d08e07dcf924f22caa39181bbe5d3e` (merge PR #81: изоляция проектов и runtime hardening) |
+| `main` SHA | `02e1c464bcb5ce54a00dce3cd33388635b5a3736` |
+| Предыдущий `main` | `621ff76a6bb7129e04b621da8e4191a5cf5c4075` (после PR #85, до merge PR #86) |
 | PR #85 | Слит 2026-12-23T21:29:41Z. Head `07258178d36c4f489db7de03f82d4ce03aefbe45` |
-| GitHub CI Test на `main` `621ff76` | **success**, run [51442507938](https://github.com/mahibaradav-wq/VK-agent-ai/actions/runs/51442507938), job Test, 21:29:50–21:35:43 UTC |
+| GitHub CI Test на текущем `main` `02e1c46` | **in progress** на момент актуализации, run [51634191632](https://github.com/mahibaradav-wq/VK-agent-ai/actions/runs/51634191632). Установка, Prisma generate/migrate, typecheck и lint прошли; `npm test` выполняется. |
 | GitHub CI Test на PR #85 `0725817` | **success**, [run 51438173536](https://github.com/mahibaradav-wq/VK-agent-ai/actions/runs/51438173536) |
 | GitHub VPS readiness на PR #85 `0725817` | **success**, [run 51438173390](https://github.com/mahibaradav-wq/VK-agent-ai/actions/runs/51438173390) |
 | VPS readiness на push в `main` | Не запускается: workflow только `pull_request` и `workflow_dispatch` |
-| Открытые PR | [#86](https://github.com/mahibaradav-wq/VK-agent-ai/pull/86) — docs PR с этим отчётом, не влит. Устаревшие #78–#80 и #82–#84 закрыты. |
-| GitHub CI Test на PR #86 `67eaca9` | **success**, [run 51445184415](https://github.com/mahibaradav-wq/VK-agent-ai/actions/runs/51445184415) |
-| GitHub VPS readiness на PR #86 `67eaca9` | **success**, [run 51445184505](https://github.com/mahibaradav-wq/VK-agent-ai/actions/runs/51445184505) |
+| PR #86 | **Слит** 2026-12-24T17:26:02Z; merge commit `02e1c464bcb5ce54a00dce3cd33388635b5a3736`; изменён только `docs/PROJECT_COMPLETION_REPORT.md`. Устаревшие #78–#80 и #82–#84 закрыты. |
+| GitHub CI Test на PR #86 `48594db` | **success**, [run 51447786706](https://github.com/mahibaradav-wq/VK-agent-ai/actions/runs/51447786706) |
+| GitHub VPS readiness на PR #86 `48594db` | **success**, [run 51447786665](https://github.com/mahibaradav-wq/VK-agent-ai/actions/runs/51447786665) |
 
 ### Решения по PR
 
@@ -229,7 +229,8 @@ Playwright 39 тестов прошли на локальном стенде `62
 ## 16. CI, Docker, E2E
 
 - PR #85: Test и VPS readiness зелёные на `0725817` до merge
-- `main` `621ff76`: CI Test зелёный
+- PR #86: Test и VPS readiness зелёные на `48594db` до merge
+- После merge PR #86: CI на `main` `02e1c46` запущен; итоговый статус ещё не получен
 - VPS readiness на самом merge-коммите `main` GitHub не гоняет
 - Локальный эквивалент VPS readiness на `621ff76` выполнен и зелёный, включая Playwright и Docker image
 
@@ -245,10 +246,12 @@ Playwright 39 тестов прошли на локальном стенде `62
 
 ## 18. Финальная проверка `main`
 
-- `HEAD` = `origin/main` = `621ff76a6bb7129e04b621da8e4191a5cf5c4075`
+Актуализация после merge PR #86 (24 декабря 2026): ниже указан текущий commit; результаты локальных тестов в разделе 15 и проверки на `621ff76` остаются историческими результатами предыдущего аудита.
+
+- `HEAD` = `origin/main` = `02e1c464bcb5ce54a00dce3cd33388635b5a3736`
 - Lease fencing, unknown-outcome parking и paid AI gate присутствуют
-- Открыт docs PR [#86](https://github.com/mahibaradav-wq/VK-agent-ai/pull/86); файл отчёта ещё не на `main`
-- GitHub CI Test на `main` `621ff76`: success
+- PR [#86](https://github.com/mahibaradav-wq/VK-agent-ai/pull/86) слит; файл отчёта присутствует на `main`
+- GitHub CI Test на merge commit `02e1c46`: run [51634191632](https://github.com/mahibaradav-wq/VK-agent-ai/actions/runs/51634191632) выполнялся на момент актуализации; Prisma, typecheck и lint прошли, unit/integration tests ещё выполнялись
 - GitHub Test и VPS readiness на PR #86 head `67eaca9`: success
 - Production VPS, DNS, firewall, backup restore на живом сервере: не проверялись
 
@@ -260,7 +263,7 @@ Playwright 39 тестов прошли на локальном стенде `62
 2. Отдельно решить `npm audit` findings без слепого `--force`.
 3. Production deploy, SSH, секреты, DNS, живые VK/Telegram, почта и платежи — только после явного подтверждения.
 4. Проверить, что на production выключен `AUTH_DEV_MAILBOX`.
-5. Влить docs PR [#86](https://github.com/mahibaradav-wq/VK-agent-ai/pull/86), чтобы `docs/PROJECT_COMPLETION_REPORT.md` появился на `main`. На проверенном `main` `621ff76` этого файла ещё нет. Merge этого PR в данной сессии не выполнялся.
+5. PR #86 уже влит; дополнительных действий для появления отчёта на `main` не требуется. Перед следующим релизным решением дождаться завершения CI на merge commit `02e1c46`.
 
 ---
 
