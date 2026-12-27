@@ -489,6 +489,12 @@ assert_fail "consistency failure keeps writers stopped" \
   bash scripts/restore-vps.sh
 assert_file_missing "app not started after consistency failure" "$STATE/app.running"
 
+assert_fail "media key query failure aborts restore consistency verification" \
+  "${common_probe[@]}" PROBE_FAIL_MEDIA_KEYS_QUERY=true CONFIRM_RESTORE=YES RESTORE_CONFIRM=RESTORE \
+  DB_BACKUP="$dump" MEDIA_BACKUP="$media" BACKUP_MANIFEST="$manifest" \
+  bash scripts/restore-vps.sh
+assert_file_missing "app not started after media key query failure" "$STATE/app.running"
+
 assert_fail "interrupt after db restore keeps writers stopped" \
   "${common_probe[@]}" RESTORE_INTERRUPT_STAGE=after-db CONFIRM_RESTORE=YES RESTORE_CONFIRM=RESTORE \
   DB_BACKUP="$dump" MEDIA_BACKUP="$media" BACKUP_MANIFEST="$manifest" \
