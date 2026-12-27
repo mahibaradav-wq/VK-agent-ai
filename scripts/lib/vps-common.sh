@@ -595,6 +595,14 @@ vps_mark_service() {
 
 vps_stop_writers() {
   if [[ "${VPS_RUNTIME:-compose}" == "probe" ]]; then
+    if [[ "${PROBE_FAIL_STOP_WRITERS_AFTER_FIRST:-false}" == "true" && -f "$PROBE_STATE_DIR/.stop-writers-called" ]]; then
+      echo "Simulated inability to confirm app and worker are stopped." >&2
+      return 1
+    fi
+    if [[ "${PROBE_FAIL_STOP_WRITERS_AFTER_FIRST:-false}" == "true" ]]; then
+      mkdir -p "$PROBE_STATE_DIR"
+      : >"$PROBE_STATE_DIR/.stop-writers-called"
+    fi
     vps_mark_service app stopped
     vps_mark_service worker stopped
     return 0
