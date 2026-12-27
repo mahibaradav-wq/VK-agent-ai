@@ -26,12 +26,29 @@ chmod 700 "$work"
 trap 'rm -rf "$work"' EXIT
 
 age -d -i "$AGE_IDENTITY" -o "$work/bundle.tar.gz" "$ENCRYPTED_BACKUP"
-mapfile -t entries < <(tar -tzf "$work/bundle.tar.gz")
-[[ ${#entries[@]} -eq 4 ]] || { echo "Encrypted bundle must contain exactly four files." >&2; exit 1; }
-for entry in "${entries[@]}"; do
-  [[ "$entry" != */* && "$entry" != "." && "$entry" != ".." ]] || { echo "Unsafe path in encrypted bundle." >&2; exit 1; }
-done
-tar -xzf "$work/bundle.tar.gz" -C "$work"
+python3 - "$work/bundle.tar.gz" <<'PY'
+import sys
+import tarfile
+
+archive = sys.argv[1]
+try:
+    with tarfile.open(archive, "r:gz") as bundle:
+        members = bundle.getmembers()
+        names = [member.name for member in members]
+        if len(members) != 4:
+            raise ValueError("Encrypted bundle must contain exactly four files.")
+        if len(set(names)) != len(names):
+            raise ValueError("Encrypted bundle contains duplicate file names.")
+        for member in members:
+            if member.name in {"", ".", ".."} or "/" in member.name or "\\" in member.name:
+                raise ValueError("Unsafe path in encrypted bundle.")
+            if not member.isfile():
+                raise ValueError("Encrypted bundle may contain regular files only; links and special entries are forbidden.")
+except (OSError, tarfile.TarError, ValueError) as error:
+    print(str(error), file=sys.stderr)
+    raise SystemExit(1)
+PY
+tar -xzf "$work/bundle.tar.gz" --no-same-owner --no-same-permissions -C "$work"
 mapfile -t dumps < <(find "$work" -maxdepth 1 -type f -name 'polka-db-*.dump' -printf '%f\n')
 mapfile -t media < <(find "$work" -maxdepth 1 -type f -name 'polka-media-*.tar.gz' -printf '%f\n')
 mapfile -t manifests < <(find "$work" -maxdepth 1 -type f -name 'polka-???????????????Z.sha256' -printf '%f\n')
