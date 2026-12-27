@@ -84,6 +84,7 @@ fi
 
 # Failed config copies must not leave partial secret files behind.
 mkdir "$work/failing-copy-bin" "$work/failing-copy-output"
+chmod 700 "$work/failing-copy-output"
 cat >"$work/failing-copy-bin/cp" <<'EOF'
 #!/usr/bin/env bash
 for target in "$@"; do :; done
@@ -105,6 +106,7 @@ echo "PASS failed config copy removes partial secret file"
 
 # An unexpected link failure must be distinguished from a destination conflict.
 mkdir "$work/failing-link-bin" "$work/failing-link-output"
+chmod 700 "$work/failing-link-output"
 cat >"$work/failing-link-bin/ln" <<'EOF'
 #!/usr/bin/env bash
 exit 37
