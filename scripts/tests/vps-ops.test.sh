@@ -777,6 +777,12 @@ else
   log_fail "rollback B did not check out previous SHA"
 fi
 
+if find "$ROLLBACK_ROOT/.vps-state" -maxdepth 1 -type d -name 'pre-rollback-*' | grep -q .; then
+  log_fail "rollback B left the safety snapshot after previous stack became ready"
+else
+  log_pass "rollback B removed safety snapshot only after previous stack readiness"
+fi
+
 assert_fail "rollback --apply A without previous SHA" \
   env PATH="$WORK/rollback-bin:$PATH" VPS_RUNTIME=compose VPS_APP_DIR="$ROLLBACK_ROOT" \
   COMPOSE_FILE="$ROLLBACK_ROOT/docker-compose.prod.yml" ENV_FILE="$ROLLBACK_ROOT/.env.production" \
