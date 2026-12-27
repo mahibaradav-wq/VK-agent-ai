@@ -24,12 +24,16 @@ incomplete="20260105T000000Z"
 make_set "$old" old-db old-media
 make_set "$middle" middle-db middle-media
 make_set "$newest" newest-db newest-media
+printf 'encrypted old bundle\\n' >"$BACKUP/polka-$old.bundle.tar.gz.age"
+(cd "$BACKUP" && sha256sum "polka-$old.bundle.tar.gz.age" >"polka-$old.bundle.sha256")
 make_set "$corrupt" corrupt-db corrupt-media
 printf '%s\n' "tampered" >"$BACKUP/polka-media-$corrupt.tar.gz"
 printf '%s\n' "orphan" >"$BACKUP/polka-db-$incomplete.dump"
 
 BACKUP_DIR="$BACKUP" KEEP_BACKUPS=2 bash scripts/backup-rotate.sh >/dev/null
 test -f "$BACKUP/polka-db-$old.dump"
+test -f "$BACKUP/polka-$old.bundle.tar.gz.age"
+test -f "$BACKUP/polka-$old.bundle.sha256"
 test -f "$BACKUP/polka-db-$middle.dump"
 test -f "$BACKUP/polka-db-$newest.dump"
 test -f "$BACKUP/polka-media-$corrupt.tar.gz"
@@ -39,6 +43,8 @@ BACKUP_DIR="$BACKUP" KEEP_BACKUPS=2 CONFIRM_ROTATE=YES bash scripts/backup-rotat
 test ! -e "$BACKUP/polka-db-$old.dump"
 test ! -e "$BACKUP/polka-media-$old.tar.gz"
 test ! -e "$BACKUP/polka-$old.sha256"
+test ! -e "$BACKUP/polka-$old.bundle.tar.gz.age"
+test ! -e "$BACKUP/polka-$old.bundle.sha256"
 test -f "$BACKUP/polka-db-$middle.dump"
 test -f "$BACKUP/polka-db-$newest.dump"
 test -f "$BACKUP/polka-media-$corrupt.tar.gz"
