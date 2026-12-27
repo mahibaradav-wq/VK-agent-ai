@@ -42,13 +42,15 @@ jobs:
           node-version: "22"
           cache: npm
       - name: Install ffmpeg and PostgreSQL client
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg postgresql-client
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg postgresql-client age
       - name: Initial-install readiness behavior
         run: bash scripts/tests/first-install-readiness.test.sh
       - name: Verified backup retention behavior
         run: bash scripts/tests/backup-rotate.test.sh
+      - name: Encrypted backup and recovery behavior
+        run: bash scripts/tests/backup-encryption.test.sh
       - name: Check VPS script syntax
-        run: bash -n scripts/lib/vps-common.sh scripts/backup-vps.sh scripts/backup-rotate.sh scripts/backup-scheduled.sh scripts/restore-vps.sh scripts/incident-notify.sh scripts/monitor-availability.sh scripts/monitor-backup.sh scripts/monitor-ops.sh scripts/vps-up.sh scripts/vps-pull.sh scripts/vps-migrate.sh scripts/vps-rollback.sh scripts/tests/vps-ops.test.sh scripts/tests/first-install-readiness.test.sh scripts/tests/backup-rotate.test.sh scripts/run-acceptance.sh scripts/acceptance/reset-db.sh scripts/check-docker-image-composition.sh scripts/lib/staging-common.sh scripts/staging-init-env.sh scripts/staging-up.sh scripts/staging-down.sh scripts/staging-reset.sh scripts/staging-health.sh scripts/staging-update.sh scripts/staging-rollback.sh scripts/staging-verify.sh scripts/tests/staging-ops.test.sh
+        run: bash -n scripts/lib/vps-common.sh scripts/backup-vps.sh scripts/backup-rotate.sh scripts/backup-scheduled.sh scripts/restore-vps.sh scripts/incident-notify.sh scripts/monitor-availability.sh scripts/monitor-backup.sh scripts/monitor-ops.sh scripts/vps-up.sh scripts/vps-pull.sh scripts/vps-migrate.sh scripts/vps-rollback.sh scripts/tests/vps-ops.test.sh scripts/tests/first-install-readiness.test.sh scripts/tests/backup-rotate.test.sh scripts/backup-encrypt.sh scripts/restore-encrypted-backup.sh scripts/tests/backup-encryption.test.sh scripts/run-acceptance.sh scripts/acceptance/reset-db.sh scripts/check-docker-image-composition.sh scripts/lib/staging-common.sh scripts/staging-init-env.sh scripts/staging-up.sh scripts/staging-down.sh scripts/staging-reset.sh scripts/staging-health.sh scripts/staging-update.sh scripts/staging-rollback.sh scripts/staging-verify.sh scripts/tests/staging-ops.test.sh
       - run: npm ci
       - run: npx prisma generate
       - run: npx prisma migrate deploy
