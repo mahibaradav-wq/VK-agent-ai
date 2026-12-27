@@ -95,11 +95,6 @@ export async function consumeDistributedRateLimit(
   }
 }
 
-export async function resetRateLimits() {
+export function resetRateLimits() {
   buckets.clear();
-  try {
-    await prisma.rateLimitBucket.deleteMany();
-  } catch {
-    // Table may be absent in isolated unit tests that never migrate.
-  }
 }
