@@ -57,7 +57,7 @@ if [[ "${RESTORE_VERIFY_ONLY:-NO}" == "YES" ]]; then
 fi
 echo "Decrypted production configuration is available only in the private temporary directory."
 echo "Inspect and transfer it to the recovery host through a secure channel; it is not installed automatically."
-stamp="$(vps_backup_timestamp_from_name "${dumps[0]}")" || {
+stamp="$(basename "${dumps[0]}" | sed -n 's/^polka-db-\\([0-9]\\{8\\}T[0-9]\\{6\\}Z\\)\\.dump$/\\1/p')" || {
   echo "Encrypted bundle contains an invalid backup timestamp." >&2
   exit 1
 }
