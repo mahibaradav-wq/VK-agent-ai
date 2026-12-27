@@ -39,7 +39,7 @@ if [[ -n "${BACKUP_AGE_RECIPIENT:-}" ]]; then
   stamp="${manifest##*/polka-}"
   stamp="${stamp%.sha256}"
   DB_BACKUP="$BACKUP_DIR/polka-db-$stamp.dump" MEDIA_BACKUP="$BACKUP_DIR/polka-media-$stamp.tar.gz" \
-    BACKUP_MANIFEST="$manifest" BACKUP_DIR="$BACKUP_DIR" bash "$SCRIPT_DIR/backup-encrypt.sh"
+    BACKUP_MANIFEST="$manifest" BACKUP_DIR="$BACKUP_DIR" BACKUP_DELETE_PLAINTEXT=NO bash "$SCRIPT_DIR/backup-encrypt.sh"
 fi
 
 manifest="$(ls -1t "$BACKUP_DIR"/polka-???????????????Z.sha256 | head -n1)"
