@@ -19,6 +19,12 @@ for file in "$DB_BACKUP" "$MEDIA_BACKUP" "$BACKUP_MANIFEST" "$ENV_FILE"; do
 done
 stamp="$(basename "$BACKUP_MANIFEST" | sed -n 's/^polka-\([0-9]\{8\}T[0-9]\{6\}Z\)\.sha256$/\1/p')"
 [[ -n "$stamp" ]] || { echo "Invalid backup manifest name." >&2; exit 1; }
+[[ "$(basename "$DB_BACKUP")" == "polka-db-$stamp.dump" && "$(basename "$MEDIA_BACKUP")" == "polka-media-$stamp.tar.gz" ]] || { echo "Backup files and manifest must share the same timestamp." >&2; exit 1; }
+[[ "$(basename "$ENV_FILE")" == ".env.production" ]] || { echo "ENV_FILE must be named .env.production." >&2; exit 1; }
+manifest_names="$(awk '{ separator = index($0, "  "); if (separator > 0) print substr($0, separator + 2) }' "$BACKUP_MANIFEST" | sort)"
+expected_names="$(printf '%s\n%s\n' "polka-db-$stamp.dump" "polka-media-$stamp.tar.gz" | sort)"
+[[ "$manifest_names" == "$expected_names" ]] || { echo "Backup manifest does not match selected files." >&2; exit 1; }
+tar -tzf "$MEDIA_BACKUP" >/dev/null
 mkdir -p "$BACKUP_DIR"
 chmod 700 "$BACKUP_DIR"
 work="$(mktemp -d "${TMPDIR:-/tmp}/polka-age.XXXXXX")"
