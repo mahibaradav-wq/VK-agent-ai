@@ -24,7 +24,7 @@ incomplete="20260105T000000Z"
 make_set "$old" old-db old-media
 make_set "$middle" middle-db middle-media
 make_set "$newest" newest-db newest-media
-printf '%s\\n' 'encrypted old bundle' >"$BACKUP/polka-$old.bundle.tar.gz.age"
+printf '%s\n' 'encrypted old bundle' >"$BACKUP/polka-$old.bundle.tar.gz.age"
 (cd "$BACKUP" && sha256sum "polka-$old.bundle.tar.gz.age" >"polka-$old.bundle.sha256")
 make_set "$corrupt" corrupt-db corrupt-media
 printf '%s\n' "tampered" >"$BACKUP/polka-media-$corrupt.tar.gz"
