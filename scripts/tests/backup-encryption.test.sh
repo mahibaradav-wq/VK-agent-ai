@@ -269,7 +269,7 @@ if malicious_output="$(PATH="$work/malicious-bin:$PATH" MALICIOUS_TAR="$work/mal
 fi
 [[ "$malicious_output" == *"regular files only"* ]] || {
   echo "FAIL: malicious bundle rejected for an unexpected reason." >&2
-  printf '%s\\n' "$malicious_output" >&2
+  printf '%s\n' "$malicious_output" >&2
   exit 1
 }
 test ! -e "$work/outside-env"
