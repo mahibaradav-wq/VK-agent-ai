@@ -55,9 +55,11 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ffmpeg postgresql-client
       - name: Shell syntax
-        run: bash -n scripts/lib/vps-common.sh scripts/backup-vps.sh scripts/backup-rotate.sh scripts/backup-scheduled.sh scripts/restore-vps.sh scripts/incident-notify.sh scripts/monitor-availability.sh scripts/monitor-backup.sh scripts/monitor-ops.sh scripts/vps-up.sh scripts/vps-pull.sh scripts/vps-migrate.sh scripts/vps-rollback.sh scripts/tests/vps-ops.test.sh scripts/run-acceptance.sh scripts/acceptance/reset-db.sh scripts/check-docker-image-composition.sh scripts/lib/staging-common.sh scripts/staging-init-env.sh scripts/staging-up.sh scripts/staging-down.sh scripts/staging-reset.sh scripts/staging-health.sh scripts/staging-update.sh scripts/staging-rollback.sh scripts/staging-verify.sh scripts/tests/staging-ops.test.sh
+        run: bash -n scripts/lib/vps-common.sh scripts/backup-vps.sh scripts/backup-rotate.sh scripts/backup-scheduled.sh scripts/restore-vps.sh scripts/incident-notify.sh scripts/monitor-availability.sh scripts/monitor-backup.sh scripts/monitor-ops.sh scripts/vps-up.sh scripts/vps-pull.sh scripts/vps-migrate.sh scripts/vps-rollback.sh scripts/tests/vps-ops.test.sh scripts/tests/first-install-readiness.test.sh scripts/run-acceptance.sh scripts/acceptance/reset-db.sh scripts/check-docker-image-composition.sh scripts/lib/staging-common.sh scripts/staging-init-env.sh scripts/staging-up.sh scripts/staging-down.sh scripts/staging-reset.sh scripts/staging-health.sh scripts/staging-update.sh scripts/staging-rollback.sh scripts/staging-verify.sh scripts/tests/staging-ops.test.sh
       - name: Production worker readiness contract
         run: bash scripts/tests/production-readiness.test.sh
+      - name: Initial-install readiness behavior
+        run: bash scripts/tests/first-install-readiness.test.sh
       - name: Refuse VPS SSH in this workflow
         run: |
           if grep -E 'uses:[[:space:]]*[[:alnum:]_.-]+/ssh-action' .github/workflows/*.yml; then
