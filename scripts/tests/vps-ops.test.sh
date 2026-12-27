@@ -848,9 +848,9 @@ rotate_dir="$WORK/rotate-backups"
 mkdir -p "$rotate_dir"
 chmod 700 "$rotate_dir"
 for stamp in 20260101T000000Z 20260102T000000Z 20260103T000000Z; do
-  echo dump >"$rotate_dir/polka-db-$stamp.dump"
-  echo media >"$rotate_dir/polka-media-$stamp.tar.gz"
-  echo manifest >"$rotate_dir/polka-$stamp.sha256"
+  echo "dump-$stamp" >"$rotate_dir/polka-db-$stamp.dump"
+  echo "media-$stamp" >"$rotate_dir/polka-media-$stamp.tar.gz"
+  (cd "$rotate_dir" && sha256sum "polka-db-$stamp.dump" "polka-media-$stamp.tar.gz" >"polka-$stamp.sha256")
 done
 assert_ok "backup rotate dry-run keeps files" \
   env BACKUP_DIR="$rotate_dir" KEEP_BACKUPS=2 bash scripts/backup-rotate.sh
