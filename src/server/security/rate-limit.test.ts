@@ -13,8 +13,8 @@ import {
 } from "@/server/security/rate-limit";
 
 describe("auth rate limit", () => {
-  afterEach(async () => {
-    await resetRateLimits();
+  afterEach(() => {
+    resetRateLimits();
   });
 
   it("uses only the proxy-provided client address and has a local fallback", () => {
@@ -52,6 +52,7 @@ describe("auth rate limit", () => {
     const previous = process.env.RATE_LIMIT_STORE;
     process.env.RATE_LIMIT_STORE = "postgres";
     const prefix = `expired-batch:${Date.now()}:`;
+    const activeKey = `active:${prefix}`;
     const now = Date.now();
     try {
       await prisma.rateLimitBucket.createMany({
@@ -61,7 +62,7 @@ describe("auth rate limit", () => {
           resetAt: new Date(now - 60_000),
         })),
       });
-      await consumeDistributedRateLimit(`active:${prefix}`, 2, 60_000, now);
+      await consumeDistributedRateLimit(activeKey, 2, 60_000, now);
       expect(await prisma.rateLimitBucket.count({ where: { key: { startsWith: prefix } } })).toBe(5);
 
       const indexes = await prisma.$queryRaw<Array<{ indexname: string }>>`
@@ -86,7 +87,9 @@ describe("auth rate limit", () => {
       });
       expect(JSON.stringify(plan)).toContain("RateLimitBucket_resetAt_idx");
     } finally {
-      await prisma.rateLimitBucket.deleteMany({ where: { key: { startsWith: prefix } } });
+      await prisma.rateLimitBucket.deleteMany({
+        where: { OR: [{ key: { startsWith: prefix } }, { key: activeKey }] },
+      });
       if (previous === undefined) delete process.env.RATE_LIMIT_STORE;
       else process.env.RATE_LIMIT_STORE = previous;
     }
@@ -94,13 +97,14 @@ describe("auth rate limit", () => {
 
   it("shares a postgres counter across callers", async () => {
     const previous = process.env.RATE_LIMIT_STORE;
+    const key = `login:dist:${Date.now()}`;
     process.env.RATE_LIMIT_STORE = "postgres";
     try {
-      const key = `login:dist:${Date.now()}`;
       expect((await consumeDistributedRateLimit(key, 2, 60_000, Date.now())).ok).toBe(true);
       expect((await consumeDistributedRateLimit(key, 2, 60_000, Date.now())).ok).toBe(true);
       expect((await consumeDistributedRateLimit(key, 2, 60_000, Date.now())).ok).toBe(false);
     } finally {
+      await prisma.rateLimitBucket.deleteMany({ where: { key } });
       if (previous === undefined) delete process.env.RATE_LIMIT_STORE;
       else process.env.RATE_LIMIT_STORE = previous;
     }
