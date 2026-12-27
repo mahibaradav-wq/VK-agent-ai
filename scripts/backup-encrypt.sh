@@ -15,7 +15,7 @@ command -v tar >/dev/null 2>&1 || { echo "tar is required." >&2; exit 1; }
 command -v sha256sum >/dev/null 2>&1 || { echo "sha256sum is required." >&2; exit 1; }
 
 for file in "$DB_BACKUP" "$MEDIA_BACKUP" "$BACKUP_MANIFEST" "$ENV_FILE"; do
-  [[ -f "$file" && ! -L "$file" ]] || { echo "Required regular file missing." >&2; exit 1; }
+  [[ -f "$file" && ! -L "$file" && -s "$file" ]] || { echo "Required non-empty regular file missing." >&2; exit 1; }
 done
 stamp="$(basename "$BACKUP_MANIFEST" | sed -n 's/^polka-\([0-9]\{8\}T[0-9]\{6\}Z\)\.sha256$/\1/p')"
 [[ -n "$stamp" ]] || { echo "Invalid backup manifest name." >&2; exit 1; }
