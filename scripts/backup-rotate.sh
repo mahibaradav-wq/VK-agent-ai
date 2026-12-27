@@ -71,6 +71,7 @@ for stamp in "${valid_stamps[@]:0:drop_count}"; do
   bundle_file="$BACKUP_DIR/polka-$stamp.bundle.tar.gz.age"
   bundle_manifest="$BACKUP_DIR/polka-$stamp.bundle.sha256"
   files_to_rotate=("$db_file" "$media_file" "$manifest_file")
+  bundle_invalid=false
   if [[ -f "$bundle_file" && ! -L "$bundle_file" && -s "$bundle_file" &&
         -f "$bundle_manifest" && ! -L "$bundle_manifest" && -s "$bundle_manifest" ]]; then
     bundle_names="$(awk '{ separator = index($0, "  "); if (separator > 0) print substr($0, separator + 2) }' "$bundle_manifest")"
@@ -78,10 +79,15 @@ for stamp in "${valid_stamps[@]:0:drop_count}"; do
        (cd "$BACKUP_DIR" && sha256sum --check --status "$(basename "$bundle_manifest")"); then
       files_to_rotate+=("$bundle_file" "$bundle_manifest")
     else
-      echo "WARNING: invalid encrypted bundle for $stamp; preserving it." >&2
+      echo "WARNING: invalid encrypted bundle for $stamp; preserving the complete backup set." >&2
+      bundle_invalid=true
     fi
   elif [[ -e "$bundle_file" || -e "$bundle_manifest" ]]; then
-    echo "WARNING: incomplete encrypted bundle for $stamp; preserving it." >&2
+    echo "WARNING: incomplete encrypted bundle for $stamp; preserving the complete backup set." >&2
+    bundle_invalid=true
+  fi
+  if [[ "$bundle_invalid" == true ]]; then
+    continue
   fi
 
   quarantine_dir="$BACKUP_DIR/.rotate-$stamp-$$"
