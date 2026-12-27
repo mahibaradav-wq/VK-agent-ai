@@ -10,6 +10,17 @@ BACKUP_DIR="${BACKUP_DIR:-/opt/polka-social-backups}"
 KEEP_BACKUPS="${KEEP_BACKUPS:-14}"
 STATUS_FILE="${BACKUP_STATUS_FILE:-$BACKUP_DIR/last-backup.status}"
 INCIDENT_LOG="${INCIDENT_LOG:-$BACKUP_DIR/polka-incidents.log}"
+restore_snapshot_dir=""
+restore_snapshot_root=""
+cleanup_restore_test_snapshot() {
+  if [[ -n "${restore_snapshot_dir:-}" && -d "$restore_snapshot_dir" && ! -L "$restore_snapshot_dir" ]]; then
+    rm -rf -- "$restore_snapshot_dir"
+  fi
+  if [[ -n "${restore_snapshot_root:-}" && -d "$restore_snapshot_root" && ! -L "$restore_snapshot_root" ]]; then
+    rmdir -- "$restore_snapshot_root" 2>/dev/null || true
+  fi
+}
+trap cleanup_restore_test_snapshot EXIT
 
 if [[ "${INSTALL_PRODUCTION_CRON:-}" == "YES" ]]; then
   echo "Refusing to install production cron from this repository script." >&2
@@ -75,8 +86,6 @@ if [[ "${BACKUP_RESTORE_TEST:-}" == "YES" ]]; then
     MEDIA_BACKUP="$BACKUP_DIR/polka-media-$stamp.tar.gz" \
     BACKUP_MANIFEST="$manifest" \
     bash "$SCRIPT_DIR/restore-vps.sh"
-  rm -rf -- "$restore_snapshot_dir"
-  rmdir -- "$restore_snapshot_root" 2>/dev/null || true
 fi
 
 write_status "OK $(date -u +%Y-%m-%dT%H:%M:%SZ) manifest=$(basename "$manifest")"
