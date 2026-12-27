@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+umask 077
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+: "${ENCRYPTED_BACKUP:?Set ENCRYPTED_BACKUP to the .age bundle}"
+: "${AGE_IDENTITY:?Set AGE_IDENTITY to the separately stored private identity file}"
+: "${CONFIRM_RESTORE:?Set CONFIRM_RESTORE=YES}"
+[[ "$CONFIRM_RESTORE" == "YES" ]] || { echo "Set CONFIRM_RESTORE=YES." >&2; exit 1; }
+command -v age >/dev/null 2>&1 || { echo "age is required." >&2; exit 1; }
+command -v sha256sum >/dev/null 2>&1 || { echo "sha256sum is required." >&2; exit 1; }
+command -v tar >/dev/null 2>&1 || { echo "tar is required." >&2; exit 1; }
+[[ -f "$ENCRYPTED_BACKUP" && ! -L "$ENCRYPTED_BACKUP" ]] || { echo "Encrypted backup not found or not a regular file." >&2; exit 1; }
+[[ -f "$AGE_IDENTITY" && ! -L "$AGE_IDENTITY" ]] || { echo "Age identity not found or not a regular file." >&2; exit 1; }
+chmod 600 "$AGE_IDENTITY"
+work="$(mktemp -d "${TMPDIR:-/tmp}/polka-restore-age.XXXXXX")"
+chmod 700 "$work"
+trap 'rm -rf "$work"' EXIT
+
+age -d -i "$AGE_IDENTITY" -o "$work/bundle.tar.gz" "$ENCRYPTED_BACKUP"
+tar -tzf "$work/bundle.tar.gz" >/dev/null
+tar -xzf "$work/bundle.tar.gz" -C "$work"
+mapfile -t dumps < <(find "$work" -maxdepth 1 -type f -name 'polka-db-*.dump' -printf '%f\n')
+mapfile -t media < <(find "$work" -maxdepth 1 -type f -name 'polka-media-*.tar.gz' -printf '%f\n')
+mapfile -t manifests < <(find "$work" -maxdepth 1 -type f -name 'polka-???????????????Z.sha256' -printf '%f\n')
+mapfile -t configs < <(find "$work" -maxdepth 1 -type f -name '.env.production' -printf '%f\n')
+[[ ${#dumps[@]} -eq 1 && ${#media[@]} -eq 1 && ${#manifests[@]} -eq 1 && ${#configs[@]} -eq 1 ]] || {
+  echo "Encrypted bundle must contain exactly one database dump, media archive, manifest and production env file." >&2
+  exit 1
+}
+(
+  cd "$work"
+  sha256sum --check "${manifests[0]}"
+)
+chmod 600 "$work/${configs[0]}"
+echo "Decrypted production configuration is available only in the private temporary directory."
+echo "Inspect and transfer it to the recovery host through a secure channel; it is not installed automatically."
+CONFIRM_RESTORE=YES DB_BACKUP="$work/${dumps[0]}" MEDIA_BACKUP="$work/${media[0]}" \
+  BACKUP_MANIFEST="$work/${manifests[0]}" RESTORE_CONFIRM="${RESTORE_CONFIRM:-}" \
+  ENV_FILE="${ENV_FILE:-$ROOT_DIR/.env.production}" bash "$SCRIPT_DIR/restore-vps.sh"
