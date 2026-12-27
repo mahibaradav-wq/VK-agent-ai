@@ -81,7 +81,7 @@ describe("token encryption key rotation", () => {
     return { userId: user.id, social, watch, shop, ai, secrets };
   }
 
-  function runRotation(extra: Record<string, string> = {}) {
+  function runRotation(fixture: Awaited<ReturnType<typeof createFixture>>, extra: Record<string, string> = {}) {
     return spawnSync("npx", ["tsx", "scripts/rotate-token-encryption-key.ts"], {
       encoding: "utf8",
       env: {
@@ -92,6 +92,14 @@ describe("token encryption key rotation", () => {
         CONFIRM_ROTATE_TOKEN_KEY: "YES",
         ISOLATED_ROTATION: "YES",
         POLKA_REQUIRE_PROD_SECRETS: "",
+        NODE_ENV: "test",
+        ROTATION_TEST_SCOPE: JSON.stringify({
+          SocialAccount: [fixture?.social.id],
+          VkWatchCredential: [fixture?.watch.id],
+          ShopPartnerCredential: [fixture?.shop.id],
+          WorkspaceAiConnection: [fixture?.ai.id],
+          User: [fixture?.userId],
+        }),
         ...extra,
       },
     });
@@ -114,18 +122,18 @@ describe("token encryption key rotation", () => {
 
   it("re-encrypts and verifies all five supported models, then rolls all values back", async () => {
     const fixture = await createFixture("all-models");
-    const rotate = runRotation();
+    const rotate = runRotation(fixture);
     expect(rotate.status, rotate.stderr + rotate.stdout).toBe(0);
     await expectFixtureKey(fixture, newKey);
 
-    const rollback = runRotation({ ROLLBACK_TOKEN_ROTATION: "YES" });
+    const rollback = runRotation(fixture, { ROLLBACK_TOKEN_ROTATION: "YES" });
     expect(rollback.status, rollback.stderr + rollback.stdout).toBe(0);
     await expectFixtureKey(fixture, oldKey);
   });
 
   it("restores every written row after an interruption partway through rotation", async () => {
     const fixture = await createFixture("partial");
-    const interrupted = runRotation({ ROTATION_FAIL_AFTER_WRITES: "2" });
+    const interrupted = runRotation(fixture, { ROTATION_FAIL_AFTER_WRITES: "2" });
     expect(interrupted.status).not.toBe(0);
     expect(interrupted.stderr + interrupted.stdout).toMatch(/Simulated rotation interruption/);
     expect(await prisma.tokenRotationBackup.count()).toBe(2);
