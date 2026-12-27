@@ -34,6 +34,22 @@ BUNDLE_MANIFEST="$work/backups/polka-$stamp.bundle.sha256" ENCRYPTED_BACKUP="$bu
   AGE_IDENTITY="$work/identity.txt" CONFIRM_RESTORE=YES RESTORE_VERIFY_ONLY=YES \
   bash scripts/restore-encrypted-backup.sh
 
+mkdir "$work/missing-env"
+cp "$work/unpacked/polka-db-$stamp.dump" "$work/missing-env/"
+cp "$work/unpacked/polka-media-$stamp.tar.gz" "$work/missing-env/"
+cp "$work/unpacked/.env.production" "$work/missing-env/"
+head -n 2 "$work/unpacked/polka-$stamp.sha256" >"$work/missing-env/polka-$stamp.sha256"
+tar -czf "$work/missing-env.tar.gz" -C "$work/missing-env" .
+age -r "$recipient" -o "$work/missing-env.age" "$work/missing-env.tar.gz"
+(cd "$work" && sha256sum missing-env.age >missing-env.sha256)
+if missing_env_output="$(BUNDLE_MANIFEST="$work/missing-env.sha256" ENCRYPTED_BACKUP="$work/missing-env.age" \
+  AGE_IDENTITY="$work/identity.txt" CONFIRM_RESTORE=YES RESTORE_VERIFY_ONLY=YES \
+  bash scripts/restore-encrypted-backup.sh 2>&1)"; then
+  echo "FAIL: restore accepted a bundle manifest that omitted .env.production." >&2
+  exit 1
+fi
+[[ "$missing_env_output" == *"must cover exactly"* ]]
+
 mkdir "$work/other"
 cp "$work/backups/polka-db-$stamp.dump" "$work/other/polka-db-$stamp.dump"
 if path_output="$(BACKUP_DIR="$work/backups" BACKUP_AGE_RECIPIENT="$recipient" DB_BACKUP="$work/other/polka-db-$stamp.dump" \
