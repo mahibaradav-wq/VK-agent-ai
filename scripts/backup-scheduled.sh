@@ -68,7 +68,7 @@ if [[ "${BACKUP_RESTORE_TEST:-}" == "YES" ]]; then
   restore_snapshot_root="$BACKUP_DIR/.restore-test-snapshots"
   mkdir -p "$restore_snapshot_root"
   chmod 700 "$restore_snapshot_root"
-  restore_snapshot_dir="$restore_snapshot_root/snapshot-$stamp-$"
+  restore_snapshot_dir="$restore_snapshot_root/snapshot-$stamp-${BASHPID}"
   CONFIRM_RESTORE=YES RESTORE_CONFIRM=RESTORE RESTORE_KEEP_STOPPED=YES \
     RESTORE_SNAPSHOT_DIR="$restore_snapshot_dir" \
     DB_BACKUP="$BACKUP_DIR/polka-db-$stamp.dump" \
