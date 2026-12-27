@@ -26,6 +26,7 @@ cat >"$WORK/scripts/restore-vps.sh" <<'EOF'
 #!/usr/bin/env bash
 set -Eeuo pipefail
 [[ "${VPS_RUNTIME:-}" == "probe" && "${RESTORE_KEEP_STOPPED:-}" == "YES" ]]
+mkdir -m 700 "$RESTORE_SNAPSHOT_DIR"
 [[ -d "$RESTORE_SNAPSHOT_DIR" && ! -L "$RESTORE_SNAPSHOT_DIR" ]]
 [[ "$(stat -c '%a' "$RESTORE_SNAPSHOT_DIR")" == "700" ]]
 printf 'snapshot\\n' >"$RESTORE_SNAPSHOT_DIR/pre-restore.dump"
