@@ -82,6 +82,22 @@ async function loadTargets(prisma: PrismaClient): Promise<Target[]> {
   ].filter((row) => Boolean(row.packed));
 }
 
+async function readPacked(prisma: PrismaClient, target: Target): Promise<string | null> {
+  if (target.tableName === "SocialAccount") {
+    return (await prisma.socialAccount.findUnique({ where: { id: target.id }, select: { encryptedToken: true } }))?.encryptedToken ?? null;
+  }
+  if (target.tableName === "VkWatchCredential") {
+    return (await prisma.vkWatchCredential.findUnique({ where: { id: target.id }, select: { encryptedToken: true } }))?.encryptedToken ?? null;
+  }
+  if (target.tableName === "ShopPartnerCredential") {
+    return (await prisma.shopPartnerCredential.findUnique({ where: { id: target.id }, select: { encryptedToken: true } }))?.encryptedToken ?? null;
+  }
+  if (target.tableName === "WorkspaceAiConnection") {
+    return (await prisma.workspaceAiConnection.findUnique({ where: { id: target.id }, select: { encryptedApiKey: true } }))?.encryptedApiKey ?? null;
+  }
+  return (await prisma.user.findUnique({ where: { id: target.id }, select: { totpSecretEncrypted: true } }))?.totpSecretEncrypted ?? null;
+}
+
 async function writePacked(prisma: PrismaClient, target: Target, packed: string | null) {
   if (target.tableName === "SocialAccount") {
     await prisma.socialAccount.update({ where: { id: target.id }, data: { encryptedToken: packed } });
@@ -164,25 +180,14 @@ async function rotate() {
     process.env.TOKEN_ENCRYPTION_KEY = newKey;
     process.env.TOKEN_ENCRYPTION_KEY_PREVIOUS = oldKey;
     for (const target of targets) {
-      const fresh =
-        target.tableName === "SocialAccount"
-          ? (await prisma.socialAccount.findUnique({ where: { id: target.id } }))?.encryptedToken
-          : target.tableName === "User"
-            ? (await prisma.user.findUnique({ where: { id: target.id } }))?.totpSecretEncrypted
-            : target.packed;
-      if (fresh) {
-        decryptTokenWithMaterial(
-          target.tableName === "SocialAccount"
-            ? (await prisma.socialAccount.findUniqueOrThrow({ where: { id: target.id } })).encryptedToken!
-            : target.tableName === "VkWatchCredential"
-              ? (await prisma.vkWatchCredential.findUniqueOrThrow({ where: { id: target.id } })).encryptedToken
-              : target.tableName === "ShopPartnerCredential"
-                ? (await prisma.shopPartnerCredential.findUniqueOrThrow({ where: { id: target.id } })).encryptedToken
-                : target.tableName === "WorkspaceAiConnection"
-                  ? (await prisma.workspaceAiConnection.findUniqueOrThrow({ where: { id: target.id } })).encryptedApiKey
-                  : (await prisma.user.findUniqueOrThrow({ where: { id: target.id } })).totpSecretEncrypted!,
-          newKey,
-        );
+      const fresh = await readPacked(prisma, target);
+      if (!fresh) {
+        throw new Error(`Rotated value disappeared for ${target.tableName}:${target.id}`);
+      }
+      const verified = decryptTokenWithMaterial(fresh, newKey);
+      const original = decryptTokenWithMaterial(target.packed!, oldKey);
+      if (verified !== original) {
+        throw new Error(`Integrity check failed for ${target.tableName}:${target.id}`);
       }
     }
     console.info(
