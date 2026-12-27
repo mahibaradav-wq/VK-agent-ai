@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+umask 077
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+BACKUP_DIR="${BACKUP_DIR:-/opt/polka-social-backups}"
+ENV_FILE="${ENV_FILE:-$ROOT_DIR/.env.production}"
+: "${BACKUP_AGE_RECIPIENT:?Set BACKUP_AGE_RECIPIENT to an age public recipient}"
+: "${DB_BACKUP:?Set DB_BACKUP}"
+: "${MEDIA_BACKUP:?Set MEDIA_BACKUP}"
+: "${BACKUP_MANIFEST:?Set BACKUP_MANIFEST}"
+command -v age >/dev/null 2>&1 || { echo "age is required." >&2; exit 1; }
+command -v tar >/dev/null 2>&1 || { echo "tar is required." >&2; exit 1; }
+command -v sha256sum >/dev/null 2>&1 || { echo "sha256sum is required." >&2; exit 1; }
+
+for file in "$DB_BACKUP" "$MEDIA_BACKUP" "$BACKUP_MANIFEST" "$ENV_FILE"; do
+  [[ -f "$file" && ! -L "$file" ]] || { echo "Required regular file missing." >&2; exit 1; }
+done
+stamp="$(basename "$BACKUP_MANIFEST" | sed -n 's/^polka-\([0-9]\{8\}T[0-9]\{6\}Z\)\.sha256$/\1/p')"
+[[ -n "$stamp" ]] || { echo "Invalid backup manifest name." >&2; exit 1; }
+mkdir -p "$BACKUP_DIR"
+chmod 700 "$BACKUP_DIR"
+work="$(mktemp -d "${TMPDIR:-/tmp}/polka-age.XXXXXX")"
+trap 'rm -rf "$work"' EXIT
+
+(
+  cd "$(dirname "$BACKUP_MANIFEST")"
+  sha256sum --check "$(basename "$BACKUP_MANIFEST")"
+)
+tar -czf "$work/polka-$stamp.bundle.tar.gz" \
+  -C "$(dirname "$DB_BACKUP")" "$(basename "$DB_BACKUP")" "$(basename "$MEDIA_BACKUP")" "$(basename "$BACKUP_MANIFEST")" \
+  -C "$(dirname "$ENV_FILE")" "$(basename "$ENV_FILE")"
+tar -tzf "$work/polka-$stamp.bundle.tar.gz" >/dev/null
+
+out="$BACKUP_DIR/polka-$stamp.bundle.tar.gz.age"
+tmp="$out.tmp.$$"
+age -r "$BACKUP_AGE_RECIPIENT" -o "$tmp" "$work/polka-$stamp.bundle.tar.gz"
+[[ -s "$tmp" ]] || { rm -f "$tmp"; echo "Encrypted bundle is empty." >&2; exit 1; }
+mv "$tmp" "$out"
+chmod 600 "$out"
+(
+  cd "$BACKUP_DIR"
+  sha256sum "$(basename "$out")" >"$BACKUP_DIR/polka-$stamp.bundle.sha256"
+)
+chmod 600 "$BACKUP_DIR/polka-$stamp.bundle.sha256"
+echo "Encrypted backup bundle created: $out"
+echo "Keep the age identity outside this VPS, separately from the encrypted bundle."
+if [[ "${BACKUP_DELETE_PLAINTEXT:-NO}" == "YES" ]]; then
+  rm -- "$DB_BACKUP" "$MEDIA_BACKUP" "$BACKUP_MANIFEST"
+  echo "Plaintext database/media backup files removed."
+else
+  echo "Plaintext source files retained. Set BACKUP_DELETE_PLAINTEXT=YES only after verifying the off-host encrypted copy."
+fi
