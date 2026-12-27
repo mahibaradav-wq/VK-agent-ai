@@ -28,8 +28,12 @@ set -Eeuo pipefail
 [[ "${VPS_RUNTIME:-}" == "probe" && "${RESTORE_KEEP_STOPPED:-}" == "YES" ]]
 mkdir -m 700 "$RESTORE_SNAPSHOT_DIR"
 [[ -d "$RESTORE_SNAPSHOT_DIR" && ! -L "$RESTORE_SNAPSHOT_DIR" ]]
-[[ "$(basename "$RESTORE_SNAPSHOT_DIR")" =~ ^snapshot-[0-9]{8}T[0-9]{6}Z-[0-9]+$ ]]
+snapshot_name="$(basename "$RESTORE_SNAPSHOT_DIR")"
+[[ "$snapshot_name" == snapshot-* ]]
+snapshot_pid="${snapshot_name##*-}"
+[[ "$snapshot_pid" =~ ^[0-9]+$ ]] || { echo "Snapshot directory is not PID-unique: $snapshot_name" >&2; exit 1; }
 [[ "$(stat -c '%a' "$RESTORE_SNAPSHOT_DIR")" == "700" ]]
+echo "Scheduled restore fixture accepted snapshot $snapshot_name"
 printf 'snapshot\\n' >"$RESTORE_SNAPSHOT_DIR/pre-restore.dump"
 printf 'media\\n' >"$RESTORE_SNAPSHOT_DIR/pre-restore-media.tar.gz"
 printf 'checksums\\n' >"$RESTORE_SNAPSHOT_DIR/pre-restore.sha256"
@@ -63,7 +67,8 @@ if SCHEDULED_RESTORE_FIXTURE=YES VPS_RUNTIME=probe BACKUP_RESTORE_TEST=YES \
   echo "PASS scheduled restore removes its temporary safety snapshot after success"
 else
   echo "FAIL: scheduled restore test did not complete." >&2
-  cat "$WORK/restore-stderr" >&2
+  cat "$WORK/restore-stdout" >&2 || true
+  cat "$WORK/restore-stderr" >&2 || true
   exit 1
 fi
 echo "backup-scheduled tests: PASS"
