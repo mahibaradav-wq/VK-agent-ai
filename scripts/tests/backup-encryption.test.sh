@@ -65,9 +65,18 @@ BUNDLE_MANIFEST="$work/backups/polka-$stamp.bundle.sha256" ENCRYPTED_BACKUP="$bu
     exit 1
   }
 echo "PASS configuration-only recovery command completed"
-cmp "$work/.env.production" "$work/config-only/.env.production"
-[[ "$(stat -c '%a' "$work/config-only/.env.production")" == "600" ]]
-grep -q "Configuration-only recovery completed" "$work/config-only.log"
+if ! cmp -s "$work/.env.production" "$work/config-only/.env.production"; then
+  echo "FAIL: configuration-only output differs from source env." >&2
+  diff -u "$work/.env.production" "$work/config-only/.env.production" >&2 || true
+  exit 1
+fi
+config_only_mode="$(stat -c '%a' "$work/config-only/.env.production")"
+[[ "$config_only_mode" == "600" ]] || { echo "FAIL: config-only mode is $config_only_mode" >&2; exit 1; }
+grep -q "Configuration-only recovery completed" "$work/config-only.log" || {
+  echo "FAIL: config-only completion message missing" >&2
+  cat "$work/config-only.log" >&2
+  exit 1
+}
 if grep -q "restore handoff accepted" "$work/config-only.log"; then
   echo "FAIL: configuration-only recovery reached database restore." >&2
   exit 1
