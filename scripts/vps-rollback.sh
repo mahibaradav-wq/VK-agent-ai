@@ -158,7 +158,7 @@ vps_require_cmd docker git || exit 1
 : "${BACKUP_MANIFEST:?Set BACKUP_MANIFEST for scenario B}"
 mkdir -p "$STATE_DIR"
 chmod 700 "$STATE_DIR"
-rollback_snapshot_dir="$STATE_DIR/pre-rollback-$(date -u +%Y%m%dT%H%M%SZ)-$"
+rollback_snapshot_dir="$STATE_DIR/pre-rollback-$(date -u +%Y%m%dT%H%M%SZ)-${BASHPID}"
 CONFIRM_RESTORE="${CONFIRM_RESTORE:-}" RESTORE_CONFIRM="${RESTORE_CONFIRM:-}" \
   RESTORE_KEEP_STOPPED=YES RESTORE_SNAPSHOT_DIR="$rollback_snapshot_dir" \
   COMPOSE_FILE="$COMPOSE_FILE" ENV_FILE="$ENV_FILE" \
