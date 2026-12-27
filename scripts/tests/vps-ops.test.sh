@@ -484,7 +484,7 @@ vps_probe_exec psql -c 'CREATE TABLE IF NOT EXISTS vps_restore_health_guard(id i
 : >"$STATE/app.running"
 : >"$STATE/worker.running"
 assert_fail "readiness failure rolls database and media back to safety snapshot" \
-  "${common_probe[@]}" PROBE_FAIL_INTERNAL_HEALTH=true CONFIRM_RESTORE=YES RESTORE_CONFIRM=RESTORE \
+  "${common_probe[@]}" PROBE_FAIL_INTERNAL_HEALTH=true HEALTHCHECK_ATTEMPTS=1 HEALTHCHECK_INTERVAL_SECONDS=1 CONFIRM_RESTORE=YES RESTORE_CONFIRM=RESTORE \
   DB_BACKUP="$dump" MEDIA_BACKUP="$media" BACKUP_MANIFEST="$manifest" \
   bash scripts/restore-vps.sh
 assert_file_missing "app remains stopped after restore readiness failure" "$STATE/app.running"
