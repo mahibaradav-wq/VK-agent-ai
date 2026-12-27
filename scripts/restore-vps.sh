@@ -112,7 +112,9 @@ fi
 
 if [[ -n "${RESTORE_SNAPSHOT_DIR:-}" ]]; then
   [[ ! -e "$RESTORE_SNAPSHOT_DIR" && ! -L "$RESTORE_SNAPSHOT_DIR" ]] || fail_restore "Requested safety snapshot path already exists."
-  mkdir -m 700 -- "$RESTORE_SNAPSHOT_DIR"
+  if ! mkdir -m 700 -- "$RESTORE_SNAPSHOT_DIR"; then
+    fail_restore "Could not create the requested pre-restore safety snapshot directory."
+  fi
   snapshot_dir="$(realpath "$RESTORE_SNAPSHOT_DIR")"
 else
   snapshot_dir="$(mktemp -d "${TMPDIR:-/tmp}/polka-pre-restore.XXXXXX")"
