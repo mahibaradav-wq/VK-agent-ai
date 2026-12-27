@@ -65,11 +65,18 @@ if [[ "${BACKUP_RESTORE_TEST:-}" == "YES" ]]; then
     exit 1
   fi
   stamp="$(basename "$manifest" | sed -n 's/^polka-\([0-9]\{8\}T[0-9]\{6\}Z\)\.sha256$/\1/p')"
+  restore_snapshot_root="$BACKUP_DIR/.restore-test-snapshots"
+  mkdir -p "$restore_snapshot_root"
+  chmod 700 "$restore_snapshot_root"
+  restore_snapshot_dir="$restore_snapshot_root/snapshot-$stamp-$"
   CONFIRM_RESTORE=YES RESTORE_CONFIRM=RESTORE RESTORE_KEEP_STOPPED=YES \
+    RESTORE_SNAPSHOT_DIR="$restore_snapshot_dir" \
     DB_BACKUP="$BACKUP_DIR/polka-db-$stamp.dump" \
     MEDIA_BACKUP="$BACKUP_DIR/polka-media-$stamp.tar.gz" \
     BACKUP_MANIFEST="$manifest" \
     bash "$SCRIPT_DIR/restore-vps.sh"
+  rm -rf -- "$restore_snapshot_dir"
+  rmdir -- "$restore_snapshot_root" 2>/dev/null || true
 fi
 
 write_status "OK $(date -u +%Y-%m-%dT%H:%M:%SZ) manifest=$(basename "$manifest")"
