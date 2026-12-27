@@ -8,8 +8,29 @@ mkdir -p "$WORK/scripts" "$WORK/backups"
 cp "$ROOT/scripts/backup-scheduled.sh" "$WORK/scripts/backup-scheduled.sh"
 cat >"$WORK/scripts/backup-vps.sh" <<'EOF'
 #!/usr/bin/env bash
-# Simulate a backup command that exits zero but fails to produce a manifest.
+set -Eeuo pipefail
+# Default fixture: successful command that forgot to create a manifest.
+if [[ "${SCHEDULED_RESTORE_FIXTURE:-}" != "YES" ]]; then
+  exit 0
+fi
+stamp="20261227T010203Z"
+printf 'database fixture\\n' >"$BACKUP_DIR/polka-db-$stamp.dump"
+printf 'media fixture\\n' >"$BACKUP_DIR/polka-media-$stamp.tar.gz"
+(cd "$BACKUP_DIR" && sha256sum "polka-db-$stamp.dump" "polka-media-$stamp.tar.gz" >"polka-$stamp.sha256")
+EOF
+cat >"$WORK/scripts/backup-rotate.sh" <<'EOF'
+#!/usr/bin/env bash
 exit 0
+EOF
+cat >"$WORK/scripts/restore-vps.sh" <<'EOF'
+#!/usr/bin/env bash
+set -Eeuo pipefail
+[[ "${VPS_RUNTIME:-}" == "probe" && "${RESTORE_KEEP_STOPPED:-}" == "YES" ]]
+[[ -d "$RESTORE_SNAPSHOT_DIR" && ! -L "$RESTORE_SNAPSHOT_DIR" ]]
+[[ "$(stat -c '%a' "$RESTORE_SNAPSHOT_DIR")" == "700" ]]
+printf 'snapshot\\n' >"$RESTORE_SNAPSHOT_DIR/pre-restore.dump"
+printf 'media\\n' >"$RESTORE_SNAPSHOT_DIR/pre-restore-media.tar.gz"
+printf 'checksums\\n' >"$RESTORE_SNAPSHOT_DIR/pre-restore.sha256"
 EOF
 cat >"$WORK/scripts/incident-notify.sh" <<'EOF'
 #!/usr/bin/env bash
@@ -32,4 +53,15 @@ grep -q '^backup-failed scheduled backup failed$' "$WORK/incidents.log" || {
   cat "$WORK/incidents.log" 2>/dev/null || true
   exit 1
 }
+if SCHEDULED_RESTORE_FIXTURE=YES VPS_RUNTIME=probe BACKUP_RESTORE_TEST=YES \
+  BACKUP_DIR="$WORK/backups" BACKUP_STATUS_FILE="$WORK/status-restore" INCIDENT_LOG="$WORK/incidents-restore.log" \
+  bash "$WORK/scripts/backup-scheduled.sh" >"$WORK/restore-stdout" 2>"$WORK/restore-stderr"; then
+  grep -q '^OK ' "$WORK/status-restore"
+  [[ ! -e "$WORK/backups/.restore-test-snapshots" ]]
+  echo "PASS scheduled restore removes its temporary safety snapshot after success"
+else
+  echo "FAIL: scheduled restore test did not complete." >&2
+  cat "$WORK/restore-stderr" >&2
+  exit 1
+fi
 echo "backup-scheduled tests: PASS"
