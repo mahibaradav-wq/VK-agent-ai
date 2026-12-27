@@ -6,7 +6,10 @@
 
 | Сигнал | Как |
 |---|---|
-| Приложение и БД | `GET /api/health` → `{ok, db, storage}`; 503 если БД или локальное хранилище недоступны |
+| Liveness | `GET /api/live` → `{ok, live}`; без проверки БД |
+| Readiness | `GET /api/ready` → db, storage, redis, worker, queue |
+| Совместимость | `GET /api/health` → `{ok, db, storage}` |
+| Интеграции | `GET /api/integrations` — отдельно от availability |
 | PostgreSQL | Compose healthcheck `pg_isready` |
 | Worker | heartbeat `/tmp/polka-worker-heartbeat`, Compose healthcheck 30 с |
 | Redis | только если включён профиль `redis`: `PING` |

@@ -2,15 +2,17 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import {
   AUTH_RATE_LIMITS,
+  consumeDistributedRateLimit,
   consumeRateLimit,
+  rateLimitStore,
   registerRateLimit,
   resetRateLimits,
   trustedClientAddress,
 } from "@/server/security/rate-limit";
 
 describe("auth rate limit", () => {
-  afterEach(() => {
-    resetRateLimits();
+  afterEach(async () => {
+    await resetRateLimits();
   });
 
   it("uses only the proxy-provided client address and has a local fallback", () => {
@@ -36,5 +38,25 @@ describe("auth rate limit", () => {
     expect(registerRateLimit({}).limit).toBe(AUTH_RATE_LIMITS.register.limit);
     expect(registerRateLimit({ AUTH_DEV_MAILBOX: "false" }).limit).toBe(20);
     expect(registerRateLimit({ AUTH_DEV_MAILBOX: "true" }).limit).toBe(80);
+  });
+
+  it("keeps Vitest on the in-memory store and uses postgres otherwise", () => {
+    expect(rateLimitStore({ VITEST: "true" })).toBe("memory");
+    expect(rateLimitStore({ RATE_LIMIT_STORE: "postgres" })).toBe("postgres");
+    expect(rateLimitStore({})).toBe("postgres");
+  });
+
+  it("shares a postgres counter across callers", async () => {
+    const previous = process.env.RATE_LIMIT_STORE;
+    process.env.RATE_LIMIT_STORE = "postgres";
+    try {
+      const key = `login:dist:${Date.now()}`;
+      expect((await consumeDistributedRateLimit(key, 2, 60_000, Date.now())).ok).toBe(true);
+      expect((await consumeDistributedRateLimit(key, 2, 60_000, Date.now())).ok).toBe(true);
+      expect((await consumeDistributedRateLimit(key, 2, 60_000, Date.now())).ok).toBe(false);
+    } finally {
+      if (previous === undefined) delete process.env.RATE_LIMIT_STORE;
+      else process.env.RATE_LIMIT_STORE = previous;
+    }
   });
 });

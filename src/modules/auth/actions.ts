@@ -5,21 +5,27 @@ import { redirect } from "next/navigation";
 
 import { auth, signIn, signOut } from "@/auth";
 import { createAuthService } from "@/modules/auth/auth-service";
+import { createTotpService } from "@/modules/auth/totp-service";
 import { storeDevMail } from "@/server/mail/dev-mailbox";
 import { prisma } from "@/server/db/prisma";
 import { publicSiteUrl } from "@/lib/public-url";
 import {
   AUTH_RATE_LIMITS,
-  consumeRateLimit,
+  consumeDistributedRateLimit,
   registerRateLimit,
   trustedClientAddress,
 } from "@/server/security/rate-limit";
+import bcrypt from "bcryptjs";
 
 export type AuthFormState = {
   status: "idle" | "invalid" | "success";
   message: string;
   mailboxUrl?: string;
   email?: string;
+  totpRequired?: boolean;
+  backupCodes?: string[];
+  otpauthUrl?: string;
+  totpSecret?: string;
 };
 
 function readField(formData: FormData, name: string) {
@@ -44,7 +50,7 @@ async function clientKey(kind: string, extra = "") {
 
 export async function registerUser(_prev: AuthFormState, formData: FormData): Promise<AuthFormState> {
   const registerLimit = registerRateLimit();
-  const gate = consumeRateLimit(await clientKey("register"), registerLimit.limit, registerLimit.windowMs);
+  const gate = await consumeDistributedRateLimit(await clientKey("register"), registerLimit.limit, registerLimit.windowMs);
   if (!gate.ok) {
     return rateLimited;
   }
@@ -59,7 +65,8 @@ export async function registerUser(_prev: AuthFormState, formData: FormData): Pr
 export async function loginUser(_prev: AuthFormState, formData: FormData): Promise<AuthFormState> {
   const email = readField(formData, "email");
   const password = readField(formData, "password");
-  const gate = consumeRateLimit(
+  const totp = readField(formData, "totp");
+  const gate = await consumeDistributedRateLimit(
     await clientKey("login", email.toLowerCase()),
     AUTH_RATE_LIMITS.login.limit,
     AUTH_RATE_LIMITS.login.windowMs,
@@ -67,15 +74,31 @@ export async function loginUser(_prev: AuthFormState, formData: FormData): Promi
   if (!gate.ok) {
     return rateLimited;
   }
-  const result = await service().authenticate(email, password);
+  if (totp) {
+    const totpGate = await consumeDistributedRateLimit(
+      await clientKey("totp", email.toLowerCase()),
+      AUTH_RATE_LIMITS.totp.limit,
+      AUTH_RATE_LIMITS.totp.windowMs,
+    );
+    if (!totpGate.ok) {
+      return rateLimited;
+    }
+  }
+  const result = await service().authenticate(email, password, totp);
 
   if (!result.ok) {
-    return { status: "invalid", message: result.message };
+    return {
+      status: "invalid",
+      message: result.message,
+      email,
+      totpRequired: "totpRequired" in result ? result.totpRequired : false,
+    };
   }
 
   await signIn("credentials", {
     email,
     password,
+    totp,
     redirectTo: "/app",
   });
 
@@ -97,7 +120,7 @@ export async function logoutUser() {
 
 export async function requestPasswordReset(_prev: AuthFormState, formData: FormData): Promise<AuthFormState> {
   const email = readField(formData, "email");
-  const gate = consumeRateLimit(
+  const gate = await consumeDistributedRateLimit(
     await clientKey("reset", email.toLowerCase()),
     AUTH_RATE_LIMITS.reset.limit,
     AUTH_RATE_LIMITS.reset.windowMs,
@@ -114,7 +137,7 @@ export async function requestPasswordReset(_prev: AuthFormState, formData: FormD
 }
 
 export async function resetPassword(_prev: AuthFormState, formData: FormData): Promise<AuthFormState> {
-  const gate = consumeRateLimit(
+  const gate = await consumeDistributedRateLimit(
     await clientKey("reset-password"),
     AUTH_RATE_LIMITS.reset.limit,
     AUTH_RATE_LIMITS.reset.windowMs,
@@ -125,7 +148,6 @@ export async function resetPassword(_prev: AuthFormState, formData: FormData): P
 
   const result = await service().resetPassword(readField(formData, "token"), readField(formData, "password"));
   if (result.ok) {
-    // Drop current browser session so Edge middleware and Node agree immediately.
     await signOut({ redirect: false });
   }
   return {
@@ -159,7 +181,7 @@ export async function confirmMailboxEmail(formData: FormData) {
 
 export async function resendVerification(_prev: AuthFormState, formData: FormData): Promise<AuthFormState> {
   const email = readField(formData, "email");
-  const gate = consumeRateLimit(
+  const gate = await consumeDistributedRateLimit(
     await clientKey("resend", email.toLowerCase()),
     AUTH_RATE_LIMITS.reset.limit,
     AUTH_RATE_LIMITS.reset.windowMs,
@@ -179,7 +201,7 @@ export async function resendVerification(_prev: AuthFormState, formData: FormDat
 export async function requestContact(_prev: AuthFormState, formData: FormData): Promise<AuthFormState> {
   const email = readField(formData, "email");
   const message = readField(formData, "message");
-  const gate = consumeRateLimit(
+  const gate = await consumeDistributedRateLimit(
     await clientKey("contact"),
     AUTH_RATE_LIMITS.contact.limit,
     AUTH_RATE_LIMITS.contact.windowMs,
@@ -204,4 +226,53 @@ export async function requestContact(_prev: AuthFormState, formData: FormData): 
     message: "Письмо не отправлялось во внешнюю почту. Сообщение сохранено в локальном почтовом стенде.",
     mailboxUrl: process.env.AUTH_DEV_MAILBOX === "true" ? "/dev/mailbox" : undefined,
   };
+}
+
+export async function beginTotpSetup(_prev: AuthFormState, _formData: FormData): Promise<AuthFormState> {
+  const session = await auth();
+  if (!session?.user?.id || !session.user.email) {
+    return { status: "invalid", message: "Нужна действующая сессия." };
+  }
+  const setup = await createTotpService(prisma).beginSetup(session.user.id, session.user.email);
+  return {
+    status: "success",
+    message: "Добавьте секрет в приложение-аутентификатор и подтвердите кодом.",
+    otpauthUrl: setup.otpauthUrl,
+    totpSecret: setup.secret,
+  };
+}
+
+export async function confirmTotpSetup(_prev: AuthFormState, formData: FormData): Promise<AuthFormState> {
+  const session = await auth();
+  if (!session?.user?.id) {
+    return { status: "invalid", message: "Нужна действующая сессия." };
+  }
+  const result = await createTotpService(prisma).confirmSetup(session.user.id, readField(formData, "totp"));
+  if (!result.ok) {
+    return { status: "invalid", message: result.message };
+  }
+  await signOut({ redirect: false });
+  return {
+    status: "success",
+    message: `${result.message} Войдите снова с кодом TOTP. Сохраните резервные коды.`,
+    backupCodes: result.backupCodes,
+  };
+}
+
+export async function disableTotp(_prev: AuthFormState, formData: FormData): Promise<AuthFormState> {
+  const session = await auth();
+  if (!session?.user?.id) {
+    return { status: "invalid", message: "Нужна действующая сессия." };
+  }
+  const user = await prisma.user.findUnique({
+    where: { id: session.user.id },
+    select: { passwordHash: true },
+  });
+  const passwordOk = user ? await bcrypt.compare(readField(formData, "password"), user.passwordHash) : false;
+  const result = await createTotpService(prisma).disable(session.user.id, passwordOk, readField(formData, "totp"));
+  if (!result.ok) {
+    return { status: "invalid", message: result.message };
+  }
+  await signOut({ redirectTo: "/login" });
+  return { status: "success", message: result.message };
 }

@@ -381,7 +381,7 @@ describe("PR66 Edge → Node session invalidation (integration)", () => {
       expect(seenRequests).toHaveLength(0);
     });
 
-    it("does not loop: /login and the session-check route are outside the matcher", async () => {
+    it("does not loop: session-check stays outside the matcher; login is CSP-only", async () => {
       const { config } = await import("@/middleware");
       const patterns = config.matcher.map((pattern) => new RegExp(`^${pattern.replace(/\/:path\*/g, "(?:/.*)?")}$`));
       const matched = (path: string) => patterns.some((pattern) => pattern.test(path));
@@ -390,7 +390,7 @@ describe("PR66 Edge → Node session invalidation (integration)", () => {
       expect(matched("/app/studio")).toBe(true);
       expect(matched("/admin")).toBe(true);
       expect(matched("/admin/users")).toBe(true);
-      expect(matched("/login")).toBe(false);
+      expect(matched("/login")).toBe(true);
       expect(matched("/api/auth/session-check")).toBe(false);
     });
 

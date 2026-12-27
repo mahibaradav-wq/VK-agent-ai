@@ -5,7 +5,7 @@ Production-миграции этим заданием не запускалис�
 ## Текущая схема
 
 Провайдер: PostgreSQL. Lockfile: `prisma/migrations/migration_lock.toml`.  
-В репозитории 25 каталогов миграций. `migrate deploy` на чистой staging-базе применяет все 25.  
+В репозитории 26 каталогов миграций. `migrate deploy` на чистой staging-базе применяет все 26.  
 `prisma migrate diff --from-migrations prisma/migrations --to-schema-datamodel prisma/schema.prisma` (отдельная shadow-БД) — различий нет.
 
 ## Порядок (уже применённые, только вперёд)
@@ -35,6 +35,7 @@ Production-миграции этим заданием не запускалис�
 23. `20261215220000_project_isolation_scope`
 24. `20261219120000_multi_platform_studio`
 25. `20261219200000_platform_draft_job_project_fk`
+26. `20261227120000_p25_ops_security`
 
 Разрушительных `DROP TABLE` для billing-таблиц нет. Коммерческие сценарии отключены в коде; таблицы остаются.
 

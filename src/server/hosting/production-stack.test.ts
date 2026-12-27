@@ -72,9 +72,14 @@ describe("production hosting stack", () => {
 
   it("does not publish PostgreSQL and health JSON names no secrets", () => {
     const health = read("src/app/api/health/route.ts");
+    const live = read("src/app/api/live/route.ts");
+    const ready = read("src/app/api/ready/route.ts");
     expect(compose).not.toMatch(/"5432:5432"/);
-    expect(health).toContain('db: "up"');
+    expect(compose).toContain("/api/live");
+    expect(health).toContain("databaseReady");
     expect(health).toContain("storage");
+    expect(live).toContain("live: true");
+    expect(ready).toContain("readinessReport");
     expect(health).not.toContain("DATABASE_URL");
     expect(health).not.toContain("AUTH_SECRET");
     const localCompose = read("docker-compose.yml");
@@ -145,6 +150,7 @@ describe("production hosting stack", () => {
     expect(ci).toContain('AUTH_DEV_MAILBOX: "true"');
     expect(ci).toContain("bash -n scripts/lib/vps-common.sh");
     expect(ci).toContain("scripts/backup-vps.sh");
+    expect(ci).toContain("scripts/backup-scheduled.sh");
     expect(ci).not.toContain("appleboy/ssh-action");
     expect(ci).not.toContain("docker compose");
     expect(ci).not.toContain("VPS_HOST");
@@ -185,7 +191,11 @@ describe("production hosting stack", () => {
     expect(restoreScript).toContain("Type RESTORE to continue");
     expect(restoreScript).toContain("vps_same_backup_set");
     expect(restoreScript).toContain("RESTORE_KEEP_STOPPED");
+    expect(restoreScript).toContain("vps_snapshot_live_state");
+    expect(restoreScript).toContain("vps_verify_media_identifiers");
+    expect(restoreScript).toContain("RESTORE_INTERRUPT_STAGE");
     expect(commonScript).toContain(".restore-staging");
+    expect(commonScript).toContain("/api/ready");
     const rollback = read("scripts/vps-rollback.sh");
     expect(rollback).toContain("RESTORE_KEEP_STOPPED=YES");
     expect(rollback).toContain("restore_previous_image");

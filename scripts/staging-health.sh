@@ -16,6 +16,16 @@ staging_validate_env_file "$ENV_FILE"
 echo "Compose status:"
 staging_compose --profile redis ps
 
+live_json="$(curl -fsS "$STAGING_BASE_URL/api/live")"
+echo "HTTP live: $live_json"
+printf '%s\n' "$live_json" | grep -q '"live":true'
+
+ready_json="$(curl -fsS "$STAGING_BASE_URL/api/ready")"
+echo "HTTP ready: $ready_json"
+printf '%s\n' "$ready_json" | grep -q '"ok":true'
+printf '%s\n' "$ready_json" | grep -q '"db":"up"'
+printf '%s\n' "$ready_json" | grep -q '"storage":"up"'
+
 health_json="$(curl -fsS "$STAGING_BASE_URL/api/health")"
 echo "HTTP health: $health_json"
 printf '%s\n' "$health_json" | grep -q '"ok":true'

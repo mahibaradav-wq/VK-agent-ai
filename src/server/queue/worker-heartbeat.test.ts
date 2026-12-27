@@ -4,7 +4,7 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { workerHeartbeatPath, writeWorkerHeartbeat } from "@/server/queue/worker";
+import { workerHeartbeatPath, writeWorkerHeartbeat } from "@/server/queue/heartbeat";
 
 const dirs: string[] = [];
 

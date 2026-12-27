@@ -775,5 +775,73 @@ vps_internal_health() {
     [[ -f "$PROBE_STATE_DIR/app.running" ]]
     return
   fi
-  vps_compose exec -T app node -e "fetch('http://127.0.0.1:3000/api/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+  vps_compose exec -T app node -e "fetch('http://127.0.0.1:3000/api/ready').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+}
+
+vps_query() {
+  local sql="$1"
+  if [[ "${VPS_RUNTIME:-compose}" == "probe" ]]; then
+    vps_probe_exec psql -v ON_ERROR_STOP=1 -tAc "$sql"
+    return
+  fi
+  vps_compose exec -T postgres sh -lc "psql -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" -v ON_ERROR_STOP=1 -tAc $(printf '%q' "$sql")"
+}
+
+vps_snapshot_live_state() {
+  local dest_dir="$1"
+  mkdir -p "$dest_dir"
+  chmod 700 "$dest_dir"
+  vps_dump_database "$dest_dir/pre-restore.dump"
+  vps_archive_media "$dest_dir/pre-restore-media.tar.gz"
+  (
+    cd "$dest_dir"
+    sha256sum pre-restore.dump pre-restore-media.tar.gz >pre-restore.sha256
+  )
+  chmod 600 "$dest_dir/pre-restore.dump" "$dest_dir/pre-restore-media.tar.gz" "$dest_dir/pre-restore.sha256"
+}
+
+vps_restore_live_snapshot() {
+  local dest_dir="$1"
+  vps_restore_database "$dest_dir/pre-restore.dump" || return 1
+  vps_extract_media "$dest_dir/pre-restore-media.tar.gz" || return 1
+}
+
+vps_verify_media_identifiers() {
+  if [[ "${PROBE_FAIL_RESTORE_CONSISTENCY:-}" == "true" ]]; then
+    echo "Simulated media identifier mismatch." >&2
+    return 1
+  fi
+  local keys key media_root missing=0
+  keys="$(vps_query 'SELECT "storageKey" FROM "MediaAsset";' 2>/dev/null || true)"
+  if [[ "${VPS_RUNTIME:-compose}" == "probe" ]]; then
+    media_root="${PROBE_MEDIA_DIR:?PROBE_MEDIA_DIR is required in probe mode}"
+    while IFS= read -r key; do
+      key="$(echo "$key" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+      [[ -z "$key" ]] && continue
+      if [[ ! -f "$media_root/$key" && ! -f "$media_root/${key#/}" ]]; then
+        echo "Restored media is missing storage key: $key" >&2
+        missing=1
+      fi
+    done <<<"$keys"
+    [[ "$missing" -eq 0 ]]
+    return
+  fi
+  vps_compose run --rm --no-deps -T --entrypoint sh app -lc '
+    set -eu
+    missing=0
+    if command -v psql >/dev/null 2>&1; then
+      :
+    fi
+    test -d /app/data/media
+  ' || return 1
+  keys="$(vps_query 'SELECT "storageKey" FROM "MediaAsset";' || true)"
+  while IFS= read -r key; do
+    key="$(echo "$key" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+    [[ -z "$key" ]] && continue
+    if ! vps_compose run --rm --no-deps -T --entrypoint sh app -lc "test -f \"/app/data/media/$key\" -o -f \"/app/data/media/${key#/}\""; then
+      echo "Restored media is missing storage key: $key" >&2
+      missing=1
+    fi
+  done <<<"$keys"
+  [[ "$missing" -eq 0 ]]
 }

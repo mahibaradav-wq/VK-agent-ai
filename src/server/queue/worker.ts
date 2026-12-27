@@ -1,7 +1,6 @@
 import { Worker } from "bullmq";
 import IORedis from "ioredis";
 import dns from "node:dns";
-import { writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -12,6 +11,7 @@ import { recoverPendingOverageSettlements, sanitizeDiagnosticError } from "@/mod
 import { processPendingMediaCleanupJobs } from "@/modules/media/media-cleanup";
 import { createPublishService } from "@/modules/publishing/publish-service";
 import { PUBLISH_QUEUE_NAME } from "@/server/queue/bullmq-queue";
+import { workerHeartbeatPath, writeWorkerHeartbeat } from "@/server/queue/heartbeat";
 import { prisma } from "@/server/db/prisma";
 import { storage } from "@/server/storage";
 import { assertAuthSecret, assertProductionCabinetGuards, assertStagingGuards } from "@/server/security/secrets";
@@ -60,16 +60,7 @@ export function startMediaCleanupRecovery() {
   return run;
 }
 
-export function workerHeartbeatPath(env: Record<string, string | undefined> = process.env) {
-  return env.WORKER_HEARTBEAT_PATH?.trim() || "/tmp/polka-worker-heartbeat";
-}
-
-export async function writeWorkerHeartbeat(
-  filePath = workerHeartbeatPath(),
-  now = Date.now(),
-) {
-  await writeFile(filePath, `${now}\n`, { mode: 0o600 });
-}
+export { workerHeartbeatPath, writeWorkerHeartbeat };
 
 export async function runWorkerTick(id = workerId) {
   await recoverPendingOverageSettlements(prisma)

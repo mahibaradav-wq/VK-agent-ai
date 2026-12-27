@@ -118,6 +118,11 @@ bash -n scripts/vps-up.sh
 bash -n scripts/vps-pull.sh
 bash -n scripts/vps-migrate.sh
 bash -n scripts/vps-rollback.sh
+bash -n scripts/backup-scheduled.sh
+bash -n scripts/incident-notify.sh
+bash -n scripts/monitor-availability.sh
+bash -n scripts/monitor-backup.sh
+bash -n scripts/monitor-ops.sh
 log_pass "bash -n all VPS scripts"
 
 if grep -nE 'Path\("\.env"\)|os\.environ\.get\("DATABASE_URL"\)|subprocess\.run\(\["psql"' scripts/tests/vps-ops.test.sh \
@@ -456,6 +461,47 @@ assert_fail "restore postgres error leaves services stopped" \
   DB_BACKUP="$dump" MEDIA_BACKUP="$media" BACKUP_MANIFEST="$manifest" \
   bash scripts/restore-vps.sh
 assert_file_missing "app not started after failed db restore" "$STATE/app.running"
+
+echo "changed-after-backup" >"$MEDIA/photo.txt"
+vps_probe_exec psql -c 'CREATE TABLE IF NOT EXISTS vps_probe_marker(id int);' >/dev/null
+: >"$STATE/app.running"
+: >"$STATE/worker.running"
+assert_fail "media extract failure keeps writers stopped" \
+  "${common_probe[@]}" PROBE_FAIL_RESTORE_MEDIA=true CONFIRM_RESTORE=YES RESTORE_CONFIRM=RESTORE \
+  DB_BACKUP="$dump" MEDIA_BACKUP="$media" BACKUP_MANIFEST="$manifest" \
+  bash scripts/restore-vps.sh
+assert_file_missing "app not started after failed media restore" "$STATE/app.running"
+if grep -q "changed-after-backup" "$MEDIA/photo.txt"; then
+  log_pass "failed media restore rolled back to pre-restore files"
+else
+  log_fail "failed media restore left mixed media state"
+fi
+if vps_probe_exec psql -tAc "SELECT to_regclass('public.vps_probe_marker');" | grep -q vps_probe_marker; then
+  log_pass "failed media restore rolled database back to pre-restore snapshot"
+else
+  log_fail "failed media restore left restored schema without media"
+fi
+
+echo "changed-after-backup" >"$MEDIA/photo.txt"
+assert_fail "consistency failure keeps writers stopped" \
+  "${common_probe[@]}" PROBE_FAIL_RESTORE_CONSISTENCY=true CONFIRM_RESTORE=YES RESTORE_CONFIRM=RESTORE \
+  DB_BACKUP="$dump" MEDIA_BACKUP="$media" BACKUP_MANIFEST="$manifest" \
+  bash scripts/restore-vps.sh
+assert_file_missing "app not started after consistency failure" "$STATE/app.running"
+
+assert_fail "interrupt after db restore keeps writers stopped" \
+  "${common_probe[@]}" RESTORE_INTERRUPT_STAGE=after-db CONFIRM_RESTORE=YES RESTORE_CONFIRM=RESTORE \
+  DB_BACKUP="$dump" MEDIA_BACKUP="$media" BACKUP_MANIFEST="$manifest" \
+  bash scripts/restore-vps.sh
+assert_file_missing "app not started after interrupted restore" "$STATE/app.running"
+
+assert_fail "scheduled backup refuses production cron install" \
+  env INSTALL_PRODUCTION_CRON=YES bash scripts/backup-scheduled.sh
+assert_fail "incident hook refuses live email" \
+  env INCIDENT_NOTIFY_EMAIL=true bash scripts/incident-notify.sh backup-failed test
+assert_ok "incident hook writes a local log" \
+  env INCIDENT_LOG="$WORK/incidents.log" bash scripts/incident-notify.sh backup-failed test
+assert_ok "incident log exists" test -f "$WORK/incidents.log"
 
 : >"$STATE/app.running"
 : >"$STATE/worker.running"
@@ -809,6 +855,11 @@ assert_file_missing "rotated oldest dump" "$rotate_dir/polka-db-20260101T000000Z
 assert_ok "rotate kept newest dump" test -f "$rotate_dir/polka-db-20260103T000000Z.dump"
 assert_fail "backup rotate refuses KEEP_BACKUPS=0" \
   env BACKUP_DIR="$rotate_dir" KEEP_BACKUPS=0 bash scripts/backup-rotate.sh
+
+assert_ok "scheduled backup verifies checksums and retention on probe" \
+  "${common_probe[@]}" BACKUP_RESTORE_TEST=YES KEEP_BACKUPS=14 \
+  bash scripts/backup-scheduled.sh
+assert_ok "scheduled backup wrote status" test -f "$BACKUP/last-backup.status"
 
 if [[ "$FAIL" -ne 0 ]]; then
   echo "vps-ops tests: $PASS passed, $FAIL failed" >&2

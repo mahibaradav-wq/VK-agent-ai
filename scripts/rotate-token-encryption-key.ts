@@ -1,0 +1,199 @@
+import { PrismaClient } from "@prisma/client";
+
+import {
+  decryptToken,
+  decryptTokenWithMaterial,
+  encryptTokenWithMaterial,
+} from "../src/server/crypto/token-cipher";
+
+type Target = {
+  tableName: string;
+  fieldName: "encryptedToken" | "encryptedApiKey" | "totpSecretEncrypted";
+  id: string;
+  packed: string | null;
+};
+
+function required(name: string) {
+  const value = process.env[name]?.trim();
+  if (!value) {
+    throw new Error(`${name} is required.`);
+  }
+  return value;
+}
+
+function refuseProduction() {
+  const url = process.env.DATABASE_URL ?? "";
+  if (process.env.POLKA_REQUIRE_PROD_SECRETS === "true") {
+    throw new Error("Refusing token key rotation while POLKA_REQUIRE_PROD_SECRETS=true.");
+  }
+  if (process.env.CONFIRM_ROTATE_TOKEN_KEY !== "YES" || process.env.ISOLATED_ROTATION !== "YES") {
+    throw new Error("Set CONFIRM_ROTATE_TOKEN_KEY=YES and ISOLATED_ROTATION=YES.");
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new Error("DATABASE_URL is missing or invalid.");
+  }
+  if (!["localhost", "127.0.0.1", "::1"].includes(parsed.hostname)) {
+    throw new Error("Token key rotation is allowed only against a local isolated database.");
+  }
+}
+
+async function loadTargets(prisma: PrismaClient): Promise<Target[]> {
+  const [social, watch, shops, ai, users] = await Promise.all([
+    prisma.socialAccount.findMany({ select: { id: true, encryptedToken: true } }),
+    prisma.vkWatchCredential.findMany({ select: { id: true, encryptedToken: true } }),
+    prisma.shopPartnerCredential.findMany({ select: { id: true, encryptedToken: true } }),
+    prisma.workspaceAiConnection.findMany({ select: { id: true, encryptedApiKey: true } }),
+    prisma.user.findMany({ select: { id: true, totpSecretEncrypted: true } }),
+  ]);
+  return [
+    ...social.map((row) => ({
+      tableName: "SocialAccount",
+      fieldName: "encryptedToken" as const,
+      id: row.id,
+      packed: row.encryptedToken,
+    })),
+    ...watch.map((row) => ({
+      tableName: "VkWatchCredential",
+      fieldName: "encryptedToken" as const,
+      id: row.id,
+      packed: row.encryptedToken,
+    })),
+    ...shops.map((row) => ({
+      tableName: "ShopPartnerCredential",
+      fieldName: "encryptedToken" as const,
+      id: row.id,
+      packed: row.encryptedToken,
+    })),
+    ...ai.map((row) => ({
+      tableName: "WorkspaceAiConnection",
+      fieldName: "encryptedApiKey" as const,
+      id: row.id,
+      packed: row.encryptedApiKey,
+    })),
+    ...users.map((row) => ({
+      tableName: "User",
+      fieldName: "totpSecretEncrypted" as const,
+      id: row.id,
+      packed: row.totpSecretEncrypted,
+    })),
+  ].filter((row) => Boolean(row.packed));
+}
+
+async function writePacked(prisma: PrismaClient, target: Target, packed: string | null) {
+  if (target.tableName === "SocialAccount") {
+    await prisma.socialAccount.update({ where: { id: target.id }, data: { encryptedToken: packed } });
+    return;
+  }
+  if (target.tableName === "VkWatchCredential") {
+    await prisma.vkWatchCredential.update({ where: { id: target.id }, data: { encryptedToken: packed ?? "" } });
+    return;
+  }
+  if (target.tableName === "ShopPartnerCredential") {
+    await prisma.shopPartnerCredential.update({ where: { id: target.id }, data: { encryptedToken: packed ?? "" } });
+    return;
+  }
+  if (target.tableName === "WorkspaceAiConnection") {
+    await prisma.workspaceAiConnection.update({
+      where: { id: target.id },
+      data: { encryptedApiKey: packed ?? "" },
+    });
+    return;
+  }
+  await prisma.user.update({ where: { id: target.id }, data: { totpSecretEncrypted: packed } });
+}
+
+async function rotate() {
+  refuseProduction();
+  const oldKey = required("TOKEN_ENCRYPTION_KEY");
+  const newKey = required("NEW_TOKEN_ENCRYPTION_KEY");
+  if (oldKey === newKey) {
+    throw new Error("NEW_TOKEN_ENCRYPTION_KEY must differ from TOKEN_ENCRYPTION_KEY.");
+  }
+  if (newKey.length < 32) {
+    throw new Error("NEW_TOKEN_ENCRYPTION_KEY must contain at least 32 characters.");
+  }
+
+  const prisma = new PrismaClient();
+  const rollback = process.env.ROLLBACK_TOKEN_ROTATION === "YES";
+  try {
+    if (rollback) {
+      const backups = await prisma.tokenRotationBackup.findMany();
+      if (backups.length === 0) {
+        throw new Error("No rotation backup rows to roll back.");
+      }
+      for (const row of backups) {
+        await writePacked(
+          prisma,
+          {
+            tableName: row.tableName,
+            fieldName: row.fieldName as Target["fieldName"],
+            id: row.rowId,
+            packed: row.packed,
+          },
+          row.packed,
+        );
+      }
+      console.info(`Rolled back ${backups.length} ciphertext rows. Keep TOKEN_ENCRYPTION_KEY unchanged until restart.`);
+      return;
+    }
+
+    const targets = await loadTargets(prisma);
+    await prisma.tokenRotationBackup.deleteMany();
+    for (const target of targets) {
+      const packed = target.packed!;
+      await prisma.tokenRotationBackup.create({
+        data: {
+          tableName: target.tableName,
+          rowId: target.id,
+          fieldName: target.fieldName,
+          packed,
+        },
+      });
+      process.env.TOKEN_ENCRYPTION_KEY = oldKey;
+      const plaintext = decryptToken(packed);
+      const next = encryptTokenWithMaterial(plaintext, newKey);
+      if (decryptTokenWithMaterial(next, newKey) !== plaintext) {
+        throw new Error(`Integrity check failed for ${target.tableName}:${target.id}`);
+      }
+      await writePacked(prisma, target, next);
+    }
+
+    process.env.TOKEN_ENCRYPTION_KEY = newKey;
+    process.env.TOKEN_ENCRYPTION_KEY_PREVIOUS = oldKey;
+    for (const target of targets) {
+      const fresh =
+        target.tableName === "SocialAccount"
+          ? (await prisma.socialAccount.findUnique({ where: { id: target.id } }))?.encryptedToken
+          : target.tableName === "User"
+            ? (await prisma.user.findUnique({ where: { id: target.id } }))?.totpSecretEncrypted
+            : target.packed;
+      if (fresh) {
+        decryptTokenWithMaterial(
+          target.tableName === "SocialAccount"
+            ? (await prisma.socialAccount.findUniqueOrThrow({ where: { id: target.id } })).encryptedToken!
+            : target.tableName === "VkWatchCredential"
+              ? (await prisma.vkWatchCredential.findUniqueOrThrow({ where: { id: target.id } })).encryptedToken
+              : target.tableName === "ShopPartnerCredential"
+                ? (await prisma.shopPartnerCredential.findUniqueOrThrow({ where: { id: target.id } })).encryptedToken
+                : target.tableName === "WorkspaceAiConnection"
+                  ? (await prisma.workspaceAiConnection.findUniqueOrThrow({ where: { id: target.id } })).encryptedApiKey
+                  : (await prisma.user.findUniqueOrThrow({ where: { id: target.id } })).totpSecretEncrypted!,
+          newKey,
+        );
+      }
+    }
+    console.info(
+      `Re-encrypted ${targets.length} values. Switch TOKEN_ENCRYPTION_KEY, keep TOKEN_ENCRYPTION_KEY_PREVIOUS until readers restart, then drop the previous key.`,
+    );
+  } finally {
+    await prisma.$disconnect();
+  }
+}
+
+rotate().catch((error: unknown) => {
+  console.error(error instanceof Error ? error.message : "rotation failed");
+  process.exit(1);
+});

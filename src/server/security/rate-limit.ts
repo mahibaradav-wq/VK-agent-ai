@@ -1,3 +1,5 @@
+import { prisma } from "@/server/db/prisma";
+
 type Bucket = { count: number; resetAt: number };
 
 const buckets = new Map<string, Bucket>();
@@ -7,6 +9,7 @@ export const AUTH_RATE_LIMITS = {
   register: { limit: 20, windowMs: 15 * 60 * 1000 },
   reset: { limit: 5, windowMs: 15 * 60 * 1000 },
   contact: { limit: 8, windowMs: 15 * 60 * 1000 },
+  totp: { limit: 8, windowMs: 15 * 60 * 1000 },
 } as const;
 
 /** Local mailbox stands run the full Playwright suite from one address. Production stays at 20. */
@@ -35,6 +38,58 @@ export function consumeRateLimit(key: string, limit: number, windowMs: number, n
   return { ok: true, remaining: limit - current.count };
 }
 
-export function resetRateLimits() {
+export function rateLimitStore(env: Record<string, string | undefined> = process.env) {
+  const configured = env.RATE_LIMIT_STORE?.trim();
+  if (configured === "memory" || configured === "postgres") {
+    return configured;
+  }
+  if (env.VITEST) {
+    return "memory";
+  }
+  return "postgres";
+}
+
+export async function consumeDistributedRateLimit(
+  key: string,
+  limit: number,
+  windowMs: number,
+  now = Date.now(),
+) {
+  if (rateLimitStore() === "memory") {
+    return consumeRateLimit(key, limit, windowMs, now);
+  }
+
+  const resetAt = new Date(now + windowMs);
+  try {
+    const rows = await prisma.$queryRaw<Array<{ count: number; resetAt: Date }>>`
+      INSERT INTO "RateLimitBucket" ("key", "count", "resetAt")
+      VALUES (${key}, 1, ${resetAt})
+      ON CONFLICT ("key") DO UPDATE SET
+        "count" = CASE
+          WHEN "RateLimitBucket"."resetAt" <= ${new Date(now)} THEN 1
+          ELSE "RateLimitBucket"."count" + 1
+        END,
+        "resetAt" = CASE
+          WHEN "RateLimitBucket"."resetAt" <= ${new Date(now)} THEN ${resetAt}
+          ELSE "RateLimitBucket"."resetAt"
+        END
+      RETURNING "count", "resetAt"
+    `;
+    const count = rows[0]?.count ?? limit + 1;
+    if (count > limit) {
+      return { ok: false, remaining: 0 };
+    }
+    return { ok: true, remaining: Math.max(0, limit - count) };
+  } catch {
+    return { ok: false, remaining: 0 };
+  }
+}
+
+export async function resetRateLimits() {
   buckets.clear();
+  try {
+    await prisma.rateLimitBucket.deleteMany();
+  } catch {
+    // Table may be absent in isolated unit tests that never migrate.
+  }
 }

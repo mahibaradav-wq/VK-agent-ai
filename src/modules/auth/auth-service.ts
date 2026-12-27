@@ -419,7 +419,7 @@ export function createAuthService(
       return { ok: true, message: "Пароль обновлён. Войдите с новым паролем." };
     },
 
-    async authenticate(email: string, password: string) {
+    async authenticate(email: string, password: string, totp?: string) {
       const normalizedEmail = email.trim().toLowerCase();
       const user = await db.user.findUnique({
         where: { email: normalizedEmail },
@@ -442,6 +442,22 @@ export function createAuthService(
             ? "Сначала подтвердите email через локальный почтовый стенд."
             : "Сначала подтвердите email.",
         };
+      }
+
+      if (user.totpEnabledAt && user.totpSecretEncrypted) {
+        if (!totp?.trim()) {
+          return {
+            ok: false as const,
+            totpRequired: true as const,
+            message: "Введите код из приложения-аутентификатора.",
+            userId: user.id,
+          };
+        }
+        const { createTotpService } = await import("@/modules/auth/totp-service");
+        const totpOk = await createTotpService(db).verifyLoginCode(user.id, totp);
+        if (!totpOk) {
+          return { ok: false as const, message: "Неверный код двухфакторной защиты." };
+        }
       }
 
       return {

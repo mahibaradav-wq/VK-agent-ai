@@ -15,21 +15,21 @@
 
 ## Что добавлено на этапе 14
 
-- Заголовки: `X-Frame-Options: DENY`, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, CSP.
+- Заголовки: `X-Frame-Options: DENY`, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`. CSP с nonce задаёт middleware.
 - `robots.txt` закрывает `/app`, `/admin`, `/dev`, `/api`.
 - Старт процесса проверяет, что `AUTH_SECRET` не короче 32 символов и не является заглушкой.
-- Формы входа, регистрации, сброса пароля и контактов ограничивают частоту запросов по IP. Caddy перезаписывает `X-Real-IP` адресом TCP-клиента; приложение не доверяет пользовательскому `X-Forwarded-For`. Локальный Map-лимитер действует в одном процессе Node и не является распределённой защитой.
-- `/api/health` отвечает `{ ok, db, storage }` и не печатает connection string.
+- Формы входа, регистрации, сброса пароля и контактов ограничивают частоту запросов по IP. Caddy перезаписывает `X-Real-IP` адресом TCP-клиента; приложение не доверяет пользовательскому `X-Forwarded-For`. Счётчик хранится в PostgreSQL (`RateLimitBucket`) и общий для процессов, которые смотрят в одну БД.
+- `/api/live` — liveness. `/api/ready` — БД, storage, Redis при использовании, worker, очередь. `/api/health` остаётся совместимым `{ ok, db, storage }`. `/api/integrations` не влияет на availability. Секреты в JSON не печатаются.
 - Локальный почтовый стенд не упоминает имена секретов на странице.
 - Публичная регистрация закрыта, пока `AUTH_ALLOW_PUBLIC_REGISTRATION` не равен `true`. Первый владелец на пустой БД и email с действующим приглашением регистрируются. Существующие пользователи входят как раньше.
 - Платные вызовы OpenAI и чтение баланса ChatGPT выключены, пока `AI_LIVE_ENABLED` не равен `true`. Счётчик `DEFAULT_MONTHLY_LIMIT=0` сам по себе безлимитен и не заменяет бюджет.
 
 ## Остаточный риск
 
-- CSP разрешает `'unsafe-inline'` и `'unsafe-eval'`: так работает гидратация Next.js. Это не замена nonce-CSP. Приоритет: оставить как есть до внедрения nonce/strict-dynamic без поломки App Router; не ослаблять `connect-src`.
-- 2FA/TOTP нет. Для личного кабинета приоритет ниже закрытой регистрации, отдельного `TOKEN_ENCRYPTION_KEY` и выключенного mailbox; внедрение потребует миграции и восстановления доступа.
+- Production CSP: nonce и `strict-dynamic`, без `'unsafe-inline'`. В `next dev` остаётся `'unsafe-eval'`.
+- TOTP необязателен и не заменяет пароль. Восстановление доступа — резервные коды, показанные один раз при включении.
 - HSTS нужно включать на HTTPS-прокси, не в локальном `npm start` по HTTP.
-- Rate limit хранится в памяти процесса. Несколько инстансов не делят счётчик. Платный Redis не обязателен: для личного кабинета достаточно одного процесса Node; следующий бесплатный шаг — таблица в PostgreSQL с TTL, не внешний WAF.
+- Rate limit в PostgreSQL переживает рестарт процесса. Несколько инстансов с разными БД счётчик не делят.
 - `AUTH_DEV_MAILBOX=true` в настоящем production откроет `/dev/mailbox`. В проде флаг должен быть выключен, а письма (verify/reset/invite) идут через HTTP-адаптер (`EMAIL_API_*`).
 - Живые публикации VK/Telegram fail-closed: без `SOCIAL_PUBLISH_LIVE=true` сетевые адаптеры не вызывают API (тесты с injected transport обходят gate).
 - После сброса пароля `sessionVersion` пользователя увеличивается; JWT со старой версией отклоняется.

@@ -23,7 +23,7 @@ App Router, Prisma 6 и PostgreSQL 16. Код живёт в `src/`, схема �
 Рабочий стек:
 
 - Next.js 16 App Router, React 19, TypeScript;
-- PostgreSQL 16 и Prisma ORM, 25 миграций;
+- PostgreSQL 16 и Prisma ORM, 26 миграций;
 - Auth.js, серверные actions и route handlers;
 - очередь `PublishJob` в PostgreSQL, опционально BullMQ/Redis;
 - адаптеры VK и Telegram; без токена — `integration_not_configured`;

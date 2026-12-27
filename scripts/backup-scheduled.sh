@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Scheduled backup wrapper. Does not install cron and does not touch a production VPS by itself.
+# Verifies checksums, rotates retention, records incidents locally, optional isolated restore test.
+set -Eeuo pipefail
+umask 077
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+BACKUP_DIR="${BACKUP_DIR:-/opt/polka-social-backups}"
+KEEP_BACKUPS="${KEEP_BACKUPS:-14}"
+STATUS_FILE="${BACKUP_STATUS_FILE:-$BACKUP_DIR/last-backup.status}"
+INCIDENT_LOG="${INCIDENT_LOG:-$BACKUP_DIR/polka-incidents.log}"
+
+if [[ "${INSTALL_PRODUCTION_CRON:-}" == "YES" ]]; then
+  echo "Refusing to install production cron from this repository script." >&2
+  exit 1
+fi
+
+notify() {
+  INCIDENT_LOG="$INCIDENT_LOG" bash "$SCRIPT_DIR/incident-notify.sh" "$1" "$2" || true
+}
+
+write_status() {
+  mkdir -p "$BACKUP_DIR"
+  printf '%s\n' "$1" >"$STATUS_FILE"
+  chmod 600 "$STATUS_FILE"
+}
+
+on_error() {
+  write_status "FAIL $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  notify backup-failed "scheduled backup failed"
+}
+trap on_error ERR
+
+BACKUP_DIR="$BACKUP_DIR" bash "$SCRIPT_DIR/backup-vps.sh"
+
+manifest="$(ls -1t "$BACKUP_DIR"/polka-???????????????Z.sha256 | head -n1)"
+[[ -n "$manifest" && -f "$manifest" ]] || {
+  echo "Backup finished without a checksum manifest." >&2
+  exit 1
+}
+(
+  cd "$BACKUP_DIR"
+  sha256sum --check "$(basename "$manifest")"
+)
+
+CONFIRM_ROTATE=YES BACKUP_DIR="$BACKUP_DIR" KEEP_BACKUPS="$KEEP_BACKUPS" bash "$SCRIPT_DIR/backup-rotate.sh"
+
+if [[ "${BACKUP_RESTORE_TEST:-}" == "YES" ]]; then
+  if [[ "${VPS_RUNTIME:-compose}" != "probe" ]]; then
+    echo "Isolated restore test requires VPS_RUNTIME=probe." >&2
+    exit 1
+  fi
+  stamp="$(basename "$manifest" | sed -n 's/^polka-\([0-9]\{8\}T[0-9]\{6\}Z\)\.sha256$/\1/p')"
+  CONFIRM_RESTORE=YES RESTORE_CONFIRM=RESTORE RESTORE_KEEP_STOPPED=YES \
+    DB_BACKUP="$BACKUP_DIR/polka-db-$stamp.dump" \
+    MEDIA_BACKUP="$BACKUP_DIR/polka-media-$stamp.tar.gz" \
+    BACKUP_MANIFEST="$manifest" \
+    bash "$SCRIPT_DIR/restore-vps.sh"
+fi
+
+write_status "OK $(date -u +%Y-%m-%dT%H:%M:%SZ) manifest=$(basename "$manifest")"
+trap - ERR
+echo "Scheduled backup verified: $manifest"
