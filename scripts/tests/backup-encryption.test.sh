@@ -31,12 +31,13 @@ BUNDLE_MANIFEST="$work/backups/polka-$stamp.bundle.sha256" ENCRYPTED_BACKUP="$bu
   AGE_IDENTITY="$work/identity.txt" CONFIRM_RESTORE=YES RESTORE_VERIFY_ONLY=YES \
   bash scripts/restore-encrypted-backup.sh
 
-cp "$bundle" "$work/backups/tampered.age"
-printf 'tamper' >>"$work/backups/tampered.age"
-if BUNDLE_MANIFEST="$work/backups/polka-$stamp.bundle.sha256" ENCRYPTED_BACKUP="$work/backups/tampered.age" \
+cp "$bundle" "$work/original.age"
+printf 'tamper' >>"$bundle"
+if BUNDLE_MANIFEST="$work/backups/polka-$stamp.bundle.sha256" ENCRYPTED_BACKUP="$bundle" \
   AGE_IDENTITY="$work/identity.txt" CONFIRM_RESTORE=YES RESTORE_VERIFY_ONLY=YES \
   bash scripts/restore-encrypted-backup.sh >/dev/null 2>&1; then
   echo "FAIL: tampered encrypted bundle was accepted." >&2
   exit 1
 fi
+mv "$work/original.age" "$bundle"
 echo "backup-encryption tests: PASS"
