@@ -84,7 +84,17 @@ install -m 600 /opt/polka-recovery/config/.env.production /opt/polka-social/.env
 
 Проверьте домен, `AUTH_URL`, `NEXT_PUBLIC_SITE_URL`, `SITE_DOMAIN`, `ACME_EMAIL` и наличие обязательных секретов. Не генерируйте новые `AUTH_SECRET` или `TOKEN_ENCRYPTION_KEY` для обычного восстановления: это может нарушить сессии и расшифрование токенов соцаккаунтов. Не выводите содержимое env в терминал или чат.
 
-## 5. Поднять только PostgreSQL
+## 5. Собрать соответствующий образ приложения
+
+До создания safety snapshot необходимо собрать образ именно того commit, который записан в recovery bundle:
+
+```bash
+docker compose -f docker-compose.prod.yml --env-file .env.production build app
+```
+
+Это обязательный шаг на чистом VPS: `restore-vps.sh` до замены данных создаёт snapshot медиатеки через временный контейнер сервиса `app`. Без заранее собранного образа snapshot не сможет запуститься. Команда только собирает образ и не запускает приложение или worker.
+
+## 6. Поднять только PostgreSQL
 
 ```bash
 docker compose -f docker-compose.prod.yml --env-file .env.production up -d postgres
@@ -93,7 +103,7 @@ docker compose -f docker-compose.prod.yml --env-file .env.production ps postgres
 
 Дождитесь `healthy`. Не запускайте app, worker или Caddy до восстановления данных.
 
-## 6. Восстановить PostgreSQL и медиа
+## 7. Восстановить PostgreSQL и медиа
 
 Создайте отдельный закрытый каталог для повторного экспорта конфигурации:
 
@@ -116,7 +126,7 @@ bash scripts/restore-encrypted-backup.sh
 
 Скрипт проверяет комплект, создаёт safety snapshot, восстанавливает PostgreSQL и медиа, проверяет их согласованность, поднимает app/worker и ждёт внутреннюю готовность. При ошибке приложение и worker должны остаться остановленными.
 
-## 7. Запустить Caddy и проверить
+## 8. Запустить Caddy и проверить
 
 ```bash
 docker compose -f docker-compose.prod.yml --env-file .env.production up -d caddy
@@ -127,7 +137,7 @@ curl -fsS https://<ваш-домен>/api/ready
 
 Caddy data/config volumes не входят в bundle. Сертификаты выпускаются заново. При проблемах проверьте DNS apex и www, firewall, системное время и логи Caddy.
 
-## 8. Приёмка
+## 9. Приёмка
 
 - [ ] `/api/health` отвечает успешно.
 - [ ] `/api/ready` подтверждает app и свежий worker heartbeat.
