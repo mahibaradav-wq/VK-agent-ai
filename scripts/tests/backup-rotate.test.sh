@@ -50,6 +50,23 @@ test -f "$BACKUP/polka-db-$newest.dump"
 test -f "$BACKUP/polka-media-$corrupt.tar.gz"
 test -f "$BACKUP/polka-db-$incomplete.dump"
 
+# A corrupt encrypted bundle must preserve its associated verified plaintext backup set.
+BAD_BUNDLE_BACKUP="$WORK/bad-bundle-backups"
+mkdir -m 700 "$BAD_BUNDLE_BACKUP"
+for stamp in 20251229T000000Z 20251230T000000Z; do
+  printf 'db %s\\n' "$stamp" >"$BAD_BUNDLE_BACKUP/polka-db-$stamp.dump"
+  printf 'media %s\\n' "$stamp" >"$BAD_BUNDLE_BACKUP/polka-media-$stamp.tar.gz"
+  (cd "$BAD_BUNDLE_BACKUP" && sha256sum "polka-db-$stamp.dump" "polka-media-$stamp.tar.gz" >"polka-$stamp.sha256")
+done
+printf 'corrupt encrypted bundle\\n' >"$BAD_BUNDLE_BACKUP/polka-20251229T000000Z.bundle.tar.gz.age"
+printf 'incorrect-checksum  polka-20251229T000000Z.bundle.tar.gz.age\\n' >"$BAD_BUNDLE_BACKUP/polka-20251229T000000Z.bundle.sha256"
+BACKUP_DIR="$BAD_BUNDLE_BACKUP" KEEP_BACKUPS=1 CONFIRM_ROTATE=YES bash scripts/backup-rotate.sh >/dev/null 2>&1
+test -f "$BAD_BUNDLE_BACKUP/polka-db-20251229T000000Z.dump"
+test -f "$BAD_BUNDLE_BACKUP/polka-media-20251229T000000Z.tar.gz"
+test -f "$BAD_BUNDLE_BACKUP/polka-20251229T000000Z.sha256"
+test -f "$BAD_BUNDLE_BACKUP/polka-20251229T000000Z.bundle.tar.gz.age"
+echo "PASS corrupt encrypted bundle preserves its entire backup set"
+
 if BACKUP_DIR="$BACKUP" KEEP_BACKUPS=0 bash scripts/backup-rotate.sh >/dev/null 2>&1; then
   echo "FAIL: KEEP_BACKUPS=0 was accepted" >&2
   exit 1
