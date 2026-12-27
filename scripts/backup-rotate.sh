@@ -68,23 +68,47 @@ for stamp in "${valid_stamps[@]:0:drop_count}"; do
   if [[ "${CONFIRM_ROTATE:-}" != "YES" ]]; then
     continue
   fi
-  rm -- "$db_file" "$media_file"
-  rm -- "$manifest_file"
-
   bundle_file="$BACKUP_DIR/polka-$stamp.bundle.tar.gz.age"
   bundle_manifest="$BACKUP_DIR/polka-$stamp.bundle.sha256"
+  files_to_rotate=("$db_file" "$media_file" "$manifest_file")
   if [[ -f "$bundle_file" && ! -L "$bundle_file" && -s "$bundle_file" &&
         -f "$bundle_manifest" && ! -L "$bundle_manifest" && -s "$bundle_manifest" ]]; then
     bundle_names="$(awk '{ separator = index($0, "  "); if (separator > 0) print substr($0, separator + 2) }' "$bundle_manifest")"
     if [[ "$bundle_names" == "$(basename "$bundle_file")" ]] &&
        (cd "$BACKUP_DIR" && sha256sum --check --status "$(basename "$bundle_manifest")"); then
-      rm -- "$bundle_file"
-      rm -- "$bundle_manifest"
+      files_to_rotate+=("$bundle_file" "$bundle_manifest")
     else
       echo "WARNING: invalid encrypted bundle for $stamp; preserving it." >&2
     fi
   elif [[ -e "$bundle_file" || -e "$bundle_manifest" ]]; then
     echo "WARNING: incomplete encrypted bundle for $stamp; preserving it." >&2
+  fi
+
+  quarantine_dir="$BACKUP_DIR/.rotate-$stamp-$"
+  mkdir -m 700 -- "$quarantine_dir"
+  moved_files=()
+  for source_file in "${files_to_rotate[@]}"; do
+    source_name="$(basename "$source_file")"
+    if mv -- "$source_file" "$quarantine_dir/$source_name"; then
+      moved_files+=("$source_name")
+    else
+      echo "Could not move verified backup set $stamp into quarantine; restoring moved files." >&2
+      rollback_failed=0
+      for moved_name in "${moved_files[@]}"; do
+        mv -- "$quarantine_dir/$moved_name" "$BACKUP_DIR/$moved_name" || rollback_failed=1
+      done
+      if (( rollback_failed == 0 )); then
+        rmdir -- "$quarantine_dir" || true
+      else
+        echo "WARNING: partial rollback remains in $quarantine_dir; inspect it manually." >&2
+      fi
+      exit 1
+    fi
+  done
+
+  if ! rm -rf -- "$quarantine_dir"; then
+    echo "Could not remove quarantined backup set $stamp; complete files remain at $quarantine_dir." >&2
+    exit 1
   fi
 done
 
