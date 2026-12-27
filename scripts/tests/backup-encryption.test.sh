@@ -257,8 +257,8 @@ done
 cp "$MALICIOUS_TAR" "$output"
 EOF
 chmod +x "$work/malicious-bin/age"
-printf 'fixture identity\\n' >"$work/malicious-identity.txt"
-printf 'encrypted placeholder\\n' >"$work/malicious.age"
+printf 'fixture identity\n' >"$work/malicious-identity.txt"
+printf 'encrypted placeholder\n' >"$work/malicious.age"
 (cd "$work" && sha256sum malicious.age >malicious.sha256)
 if malicious_output="$(PATH="$work/malicious-bin:$PATH" MALICIOUS_TAR="$work/malicious.tar.gz" \
   BUNDLE_MANIFEST="$work/malicious.sha256" ENCRYPTED_BACKUP="$work/malicious.age" \
