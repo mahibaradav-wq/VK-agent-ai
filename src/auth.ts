@@ -15,10 +15,12 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
       credentials: {
         email: { label: "Email", type: "email" },
         password: { label: "Password", type: "password" },
+        totp: { label: "TOTP", type: "text" },
       },
       async authorize(credentials) {
         const email = String(credentials?.email ?? "");
         const password = String(credentials?.password ?? "");
+        const totp = String(credentials?.totp ?? "");
         const [{ prisma }, { createAuthService }] = await Promise.all([
           import("@/server/db/prisma"),
           import("@/modules/auth/auth-service"),
@@ -26,7 +28,7 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
         const result = await createAuthService(
           prisma,
           process.env.AUTH_URL ?? process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000",
-        ).authenticate(email, password);
+        ).authenticate(email, password, totp);
 
         if (!result.ok) {
           return null;

@@ -65,21 +65,22 @@ Scenario A — app/image only:
   1. docker compose stop app worker
   2. git checkout $previous_sha
   3. docker tag polka-social:prod-prev polka-social:prod   (if the previous image exists)
-  4. docker compose up -d app worker caddy
-  5. health-check /api/health
+  4. If prod-prev is missing, rebuild the app image from the checked-out SHA
+  5. docker compose up -d app worker caddy
+  6. health-check /api/health
   Do not run prisma migrate deploy and do not restore PostgreSQL.
 EOF
 else
   cat <<'EOF'
 Scenario B — schema already changed:
-  1. Stop app and worker
-  2. Restore PostgreSQL + media from the backup taken immediately before migrate
+  1. Restore PostgreSQL + media from the backup taken immediately before migrate
      CONFIRM_RESTORE=YES RESTORE_CONFIRM=RESTORE \
        DB_BACKUP=... MEDIA_BACKUP=... BACKUP_MANIFEST=... \
        bash scripts/restore-vps.sh
-  3. git checkout the previous SHA
-  4. Retag polka-social:prod-prev if present
-  5. Start app/worker and health-check
+     Restore leaves app/worker stopped until the previous image is in place.
+  2. git checkout the previous SHA
+  3. Retag polka-social:prod-prev, or rebuild if the tag is missing
+  4. Start app/worker/caddy and health-check
   Returning Git without restore leaves Prisma and the database on different versions.
 EOF
 fi
@@ -89,33 +90,79 @@ if [[ "$mode" != "apply" ]]; then
   exit 0
 fi
 
-if [[ "$scenario" == "A" ]]; then
+compose_args=(-f "$COMPOSE_FILE")
+if [[ -f "$ROOT_DIR/docker-compose.timeweb.yml" ]]; then
+  echo "Using local overlay docker-compose.timeweb.yml (not in git)."
+  compose_args+=(-f "$ROOT_DIR/docker-compose.timeweb.yml")
+fi
+
+vps_rollback_compose() {
+  docker compose "${compose_args[@]}" --env-file "$ENV_FILE" "$@"
+}
+
+require_previous_sha() {
   [[ "$previous_sha" != "unknown" ]] || {
     echo "No previous SHA recorded in $STATE_DIR/previous-sha." >&2
     exit 1
   }
-  vps_require_cmd docker git || exit 1
-  docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" stop app worker
-  git checkout "$previous_sha"
+}
+
+restore_previous_image() {
   if docker image inspect polka-social:prod-prev >/dev/null 2>&1; then
     docker tag polka-social:prod-prev polka-social:prod
+    echo "Retagged polka-social:prod-prev as polka-social:prod"
+    return 0
   fi
-  docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" up -d app worker caddy
-  echo "Scenario A apply finished. Check /api/health."
+  echo "polka-social:prod-prev is missing; rebuilding the app image from $previous_sha."
+  vps_rollback_compose build app
+}
+
+wait_rollback_health() {
+  local health_attempts="${HEALTHCHECK_ATTEMPTS:-40}"
+  local health_interval="${HEALTHCHECK_INTERVAL_SECONDS:-3}"
+  local attempt
+  if [[ ! "$health_attempts" =~ ^[1-9][0-9]*$ || ! "$health_interval" =~ ^[1-9][0-9]*$ ]]; then
+    echo "HEALTHCHECK_ATTEMPTS and HEALTHCHECK_INTERVAL_SECONDS must be positive integers." >&2
+    exit 1
+  fi
+  for ((attempt = 1; attempt <= health_attempts; attempt++)); do
+    if COMPOSE_FILE="$COMPOSE_FILE" ENV_FILE="$ENV_FILE" vps_internal_health; then
+      echo "Health check passed on attempt $attempt/$health_attempts."
+      return 0
+    fi
+    if ((attempt < health_attempts)); then
+      echo "Health check failed on attempt $attempt/$health_attempts; retrying in ${health_interval}s..." >&2
+      sleep "$health_interval"
+    fi
+  done
+  echo "Rollback health check failed. Leave app/worker as they are and inspect logs." >&2
+  exit 1
+}
+
+if [[ "$scenario" == "A" ]]; then
+  require_previous_sha
+  vps_require_cmd docker git || exit 1
+  vps_rollback_compose stop app worker
+  git checkout "$previous_sha"
+  restore_previous_image
+  vps_rollback_compose up -d app worker caddy
+  wait_rollback_health
+  echo "Scenario A apply finished."
   exit 0
 fi
 
+require_previous_sha
+vps_require_cmd docker git || exit 1
 : "${DB_BACKUP:?Set DB_BACKUP for scenario B}"
 : "${MEDIA_BACKUP:?Set MEDIA_BACKUP for scenario B}"
 : "${BACKUP_MANIFEST:?Set BACKUP_MANIFEST for scenario B}"
 CONFIRM_RESTORE="${CONFIRM_RESTORE:-}" RESTORE_CONFIRM="${RESTORE_CONFIRM:-}" \
+  RESTORE_KEEP_STOPPED=YES \
   COMPOSE_FILE="$COMPOSE_FILE" ENV_FILE="$ENV_FILE" \
   DB_BACKUP="$DB_BACKUP" MEDIA_BACKUP="$MEDIA_BACKUP" BACKUP_MANIFEST="$BACKUP_MANIFEST" \
   bash "$SCRIPT_DIR/restore-vps.sh"
-if [[ "$previous_sha" != "unknown" ]]; then
-  git checkout "$previous_sha"
-fi
-if command -v docker >/dev/null 2>&1 && docker image inspect polka-social:prod-prev >/dev/null 2>&1; then
-  docker tag polka-social:prod-prev polka-social:prod
-fi
-echo "Scenario B apply finished. Verify health, login, media, and queue."
+git checkout "$previous_sha"
+restore_previous_image
+vps_rollback_compose up -d app worker caddy
+wait_rollback_health
+echo "Scenario B apply finished. Verify login, media, and queue."

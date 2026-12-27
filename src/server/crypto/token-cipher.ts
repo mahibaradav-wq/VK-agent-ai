@@ -37,6 +37,7 @@ function configuredEncryptionMaterial() {
 function decryptionKeys() {
   const materials = [
     process.env.TOKEN_ENCRYPTION_KEY?.trim(),
+    process.env.TOKEN_ENCRYPTION_KEY_PREVIOUS?.trim(),
     process.env.AUTH_SECRET?.trim(),
   ].filter((value): value is string => Boolean(value));
   const unique = [...new Set(materials)];
@@ -44,6 +45,31 @@ function decryptionKeys() {
     throw new AccessError(400, "Расшифровка токенов недоступна: ключ не настроен.");
   }
   return unique.map(deriveKey);
+}
+
+export function encryptTokenWithMaterial(plaintext: string, material: string) {
+  const key = deriveKey(material);
+  const iv = randomBytes(12);
+  const cipher = createCipheriv(ALGO, key, iv);
+  const encrypted = Buffer.concat([cipher.update(plaintext, "utf8"), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `${iv.toString("base64url")}.${encrypted.toString("base64url")}.${tag.toString("base64url")}`;
+}
+
+export function decryptTokenWithMaterial(packed: string, material: string) {
+  const [ivPart, dataPart, tagPart, ...extra] = packed.split(".");
+  if (!ivPart || !dataPart || !tagPart || extra.length > 0) {
+    throw new AccessError(400, "Токен аккаунта повреждён.");
+  }
+  const iv = Buffer.from(ivPart, "base64url");
+  const data = Buffer.from(dataPart, "base64url");
+  const tag = Buffer.from(tagPart, "base64url");
+  if (iv.length !== 12 || tag.length !== 16) {
+    throw new AccessError(400, "Токен аккаунта повреждён.");
+  }
+  const decipher = createDecipheriv(ALGO, deriveKey(material), iv);
+  decipher.setAuthTag(tag);
+  return Buffer.concat([decipher.update(data), decipher.final()]).toString("utf8");
 }
 
 export function encryptToken(plaintext: string) {

@@ -6,7 +6,7 @@
 Публичный origin: `https://24dom-po-polochkam.ru`.
 Написание `24dom-po-polockam.ru` — ошибка.
 
-PR #81 остаётся Draft. Этот runbook не разрешает merge, auto-merge и production deploy.
+Этот runbook не разрешает merge, auto-merge и production deploy.
 
 ## Что уже закрыто репозиторием
 
@@ -107,7 +107,7 @@ bash scripts/vps-pull.sh --apply <sha>
 - backup не создался или checksum не сошёлся
 - migrate завершился ошибкой
 - сертификат не выпущен
-- любой шаг требует SSH агента, production-секрета в чате или merge PR #81
+- любой шаг требует SSH агента, production-секрета в чате или merge без отдельного решения владельца
 
 ## Что этот пакет не проверял
 

@@ -23,6 +23,9 @@ model User {
   emailVerified  DateTime?
   passwordHash   String
   sessionVersion Int       @default(0)
+  totpSecretEncrypted String?
+  totpEnabledAt       DateTime?
+  totpBackupCodes     String?   @db.Text
   image          String?
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
@@ -943,4 +946,28 @@ model PlatformDraftPublishJob {
   @@index([workspaceId, status, updatedAt])
   @@index([draftId, status])
   @@index([projectId])
+}
+
+model RateLimitBucket {
+  key     String   @id
+  count   Int
+  resetAt DateTime
+
+  @@index([resetAt])
+}
+
+model OpsHeartbeat {
+  name   String   @id
+  beatAt DateTime
+}
+
+model TokenRotationBackup {
+  id        String   @id @default(cuid())
+  tableName String
+  rowId     String
+  fieldName String
+  packed    String   @db.Text
+  createdAt DateTime @default(now())
+
+  @@unique([tableName, rowId, fieldName])
 }

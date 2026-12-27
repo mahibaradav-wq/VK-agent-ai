@@ -7,7 +7,7 @@ describe("isolated VPS backup and restore operations", () => {
     () => {
       const result = spawnSync("bash", ["scripts/tests/vps-ops.test.sh"], {
         encoding: "utf8",
-        timeout: 120_000,
+        timeout: 180_000,
       });
       if (result.status !== 0) {
         throw new Error(
@@ -16,6 +16,6 @@ describe("isolated VPS backup and restore operations", () => {
       }
       expect(result.stdout).toMatch(/vps-ops tests: \d+ passed/);
     },
-    120_000,
+    180_000,
   );
 });

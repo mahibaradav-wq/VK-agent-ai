@@ -10,6 +10,7 @@ ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 COMPOSE_FILE="${COMPOSE_FILE:-$ROOT_DIR/docker-compose.prod.yml}"
 ENV_FILE="${ENV_FILE:-$ROOT_DIR/.env.production}"
 VPS_RUNTIME="${VPS_RUNTIME:-compose}"
+BACKUP_DIR="${BACKUP_DIR:-/opt/polka-social-backups}"
 
 if [[ "${CONFIRM_RESTORE:-}" != "YES" ]]; then
   echo "Restore is destructive. Set CONFIRM_RESTORE=YES after verifying the backup." >&2
@@ -86,14 +87,77 @@ else
 fi
 
 restore_ok=false
-vps_stop_writers
-if vps_restore_database "$DB_BACKUP" && vps_verify_database && vps_extract_media "$MEDIA_BACKUP"; then
-  restore_ok=true
-fi
+snapshot_dir=""
+writers_stopped=false
 
-if [[ "$restore_ok" != true ]]; then
+fail_restore() {
+  local reason="$1"
+  echo "$reason" >&2
+  if [[ -n "$snapshot_dir" && -f "$snapshot_dir/pre-restore.dump" ]]; then
+    echo "Restoring the pre-restore snapshot and keeping writers stopped." >&2
+    vps_restore_live_snapshot "$snapshot_dir" || echo "Pre-restore snapshot could not be fully reapplied." >&2
+  fi
   echo "Restore failed. Application and worker stay stopped. Do not start them until the backup is re-checked." >&2
   exit 1
+}
+
+vps_stop_writers
+writers_stopped=true
+
+if [[ "${RESTORE_INTERRUPT_STAGE:-}" == "before-snapshot" ]]; then
+  fail_restore "Restore interrupted before snapshot."
+fi
+
+snapshot_dir="$(mktemp -d "${TMPDIR:-/tmp}/polka-pre-restore.XXXXXX")"
+if ! vps_snapshot_live_state "$snapshot_dir"; then
+  rm -rf "$snapshot_dir"
+  snapshot_dir=""
+  fail_restore "Could not snapshot the current database and media before restore."
+fi
+
+if [[ "${RESTORE_INTERRUPT_STAGE:-}" == "after-snapshot" ]]; then
+  fail_restore "Restore interrupted after snapshot."
+fi
+
+if ! vps_restore_database "$DB_BACKUP"; then
+  fail_restore "PostgreSQL restore failed."
+fi
+
+if [[ "${RESTORE_INTERRUPT_STAGE:-}" == "after-db" ]]; then
+  fail_restore "Restore interrupted after database restore."
+fi
+
+if ! vps_verify_database; then
+  fail_restore "Restored database failed verification."
+fi
+
+if [[ "${RESTORE_INTERRUPT_STAGE:-}" == "after-verify" ]]; then
+  fail_restore "Restore interrupted after database verification."
+fi
+
+if ! vps_extract_media "$MEDIA_BACKUP"; then
+  fail_restore "Media restore failed."
+fi
+
+if [[ "${RESTORE_INTERRUPT_STAGE:-}" == "after-media" ]]; then
+  fail_restore "Restore interrupted after media extract."
+fi
+
+if ! vps_verify_media_identifiers; then
+  fail_restore "Restored database and media identifiers are inconsistent."
+fi
+
+restore_ok=true
+rm -rf "$snapshot_dir"
+snapshot_dir=""
+
+if [[ "$restore_ok" != true ]]; then
+  fail_restore "Restore failed."
+fi
+
+if [[ "${RESTORE_KEEP_STOPPED:-}" == "YES" ]]; then
+  echo "Restore completed. Application and worker stay stopped until the matching image is started."
+  exit 0
 fi
 
 if [[ "${VPS_RUNTIME:-compose}" == "probe" ]]; then
@@ -103,4 +167,4 @@ else
   vps_compose up -d app worker
 fi
 
-echo "Restore completed. Verify /api/health, login, media files, and queue state."
+echo "Restore completed. Verify /api/live, /api/ready, login, media files, and queue state."

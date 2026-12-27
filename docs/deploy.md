@@ -147,7 +147,7 @@ bash scripts/vps-pull.sh --apply <ветка-или-sha>
 
 Личный кабинет не принимает платежи ЮKassa. `/api/webhooks/billing` отвечает 410 и не обрабатывает уведомления.
 
-Секреты только в `.env.production` на сервере, не в git.
+Секреты только в `.env.production` на сервере, не в git. После копирования шаблона: `chmod 600 .env.production`. Ротация ключей — в [security.md](security.md).
 
 ## Почему облачный агент Cursor не заходит на VPS
 

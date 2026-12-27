@@ -6,6 +6,7 @@ export const cabinetNav = [
   { href: "/app/ideas", label: "Идеи" },
   { href: "/app/products", label: "Товары" },
   { href: "/app/connections", label: "Подключения" },
+  { href: "/app/security", label: "Безопасность" },
 ] as const;
 
 export const cabinetBalanceHref = "/app/balance";
@@ -32,6 +33,7 @@ export const cabinetEnterPaths = [
   "/app/products",
   "/app/connections",
   "/app/balance",
+  "/app/security",
 ] as const;
 
 export function isCabinetEnterPath(path: string) {

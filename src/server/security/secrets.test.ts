@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { contentSecurityPolicy } from "@/server/security/csp";
 import { securityHeaders } from "@/server/security/headers";
 import {
   SECRET_LEAK_RE,
@@ -89,11 +90,16 @@ describe("security invariants", () => {
     ).toThrow(/production-домен/);
   });
 
-  it("declares clickjacking and CSP headers", () => {
+  it("declares clickjacking headers and a nonce CSP without unsafe-inline", () => {
     const names = securityHeaders.map((item) => item.key);
-    expect(names).toContain("Content-Security-Policy");
+    expect(names).not.toContain("Content-Security-Policy");
     expect(names).toContain("X-Frame-Options");
     expect(securityHeaders.find((item) => item.key === "X-Frame-Options")?.value).toBe("DENY");
+    const csp = contentSecurityPolicy("testnonce", { NODE_ENV: "production" });
+    expect(csp).toContain("script-src 'self' 'nonce-testnonce' 'strict-dynamic'");
+    expect(csp).not.toContain("unsafe-inline");
+    expect(csp).not.toContain("unsafe-eval");
+    expect(csp).toContain("frame-ancestors 'none'");
   });
 });
 

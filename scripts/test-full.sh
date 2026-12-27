@@ -113,7 +113,12 @@ check_vps_syntax() {
   bash -n \
     scripts/lib/vps-common.sh \
     scripts/backup-vps.sh \
+    scripts/backup-scheduled.sh \
     scripts/restore-vps.sh \
+    scripts/incident-notify.sh \
+    scripts/monitor-availability.sh \
+    scripts/monitor-backup.sh \
+    scripts/monitor-ops.sh \
     scripts/vps-up.sh \
     scripts/vps-pull.sh \
     scripts/vps-migrate.sh \

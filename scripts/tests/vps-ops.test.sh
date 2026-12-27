@@ -118,6 +118,11 @@ bash -n scripts/vps-up.sh
 bash -n scripts/vps-pull.sh
 bash -n scripts/vps-migrate.sh
 bash -n scripts/vps-rollback.sh
+bash -n scripts/backup-scheduled.sh
+bash -n scripts/incident-notify.sh
+bash -n scripts/monitor-availability.sh
+bash -n scripts/monitor-backup.sh
+bash -n scripts/monitor-ops.sh
 log_pass "bash -n all VPS scripts"
 
 if grep -nE 'Path\("\.env"\)|os\.environ\.get\("DATABASE_URL"\)|subprocess\.run\(\["psql"' scripts/tests/vps-ops.test.sh \
@@ -457,6 +462,53 @@ assert_fail "restore postgres error leaves services stopped" \
   bash scripts/restore-vps.sh
 assert_file_missing "app not started after failed db restore" "$STATE/app.running"
 
+echo "changed-after-backup" >"$MEDIA/photo.txt"
+vps_probe_exec psql -c 'CREATE TABLE IF NOT EXISTS vps_probe_marker(id int);' >/dev/null
+: >"$STATE/app.running"
+: >"$STATE/worker.running"
+assert_fail "media extract failure keeps writers stopped" \
+  "${common_probe[@]}" PROBE_FAIL_RESTORE_MEDIA=true CONFIRM_RESTORE=YES RESTORE_CONFIRM=RESTORE \
+  DB_BACKUP="$dump" MEDIA_BACKUP="$media" BACKUP_MANIFEST="$manifest" \
+  bash scripts/restore-vps.sh
+assert_file_missing "app not started after failed media restore" "$STATE/app.running"
+if grep -q "changed-after-backup" "$MEDIA/photo.txt"; then
+  log_pass "failed media restore rolled back to pre-restore files"
+else
+  log_fail "failed media restore left mixed media state"
+fi
+if vps_probe_exec psql -tAc "SELECT to_regclass('public.vps_probe_marker');" | grep -q vps_probe_marker; then
+  log_pass "failed media restore rolled database back to pre-restore snapshot"
+else
+  log_fail "failed media restore left restored schema without media"
+fi
+
+echo "changed-after-backup" >"$MEDIA/photo.txt"
+assert_fail "consistency failure keeps writers stopped" \
+  "${common_probe[@]}" PROBE_FAIL_RESTORE_CONSISTENCY=true CONFIRM_RESTORE=YES RESTORE_CONFIRM=RESTORE \
+  DB_BACKUP="$dump" MEDIA_BACKUP="$media" BACKUP_MANIFEST="$manifest" \
+  bash scripts/restore-vps.sh
+assert_file_missing "app not started after consistency failure" "$STATE/app.running"
+
+assert_fail "media key query failure aborts restore consistency verification" \
+  "${common_probe[@]}" PROBE_FAIL_MEDIA_KEYS_QUERY=true CONFIRM_RESTORE=YES RESTORE_CONFIRM=RESTORE \
+  DB_BACKUP="$dump" MEDIA_BACKUP="$media" BACKUP_MANIFEST="$manifest" \
+  bash scripts/restore-vps.sh
+assert_file_missing "app not started after media key query failure" "$STATE/app.running"
+
+assert_fail "interrupt after db restore keeps writers stopped" \
+  "${common_probe[@]}" RESTORE_INTERRUPT_STAGE=after-db CONFIRM_RESTORE=YES RESTORE_CONFIRM=RESTORE \
+  DB_BACKUP="$dump" MEDIA_BACKUP="$media" BACKUP_MANIFEST="$manifest" \
+  bash scripts/restore-vps.sh
+assert_file_missing "app not started after interrupted restore" "$STATE/app.running"
+
+assert_fail "scheduled backup refuses production cron install" \
+  env INSTALL_PRODUCTION_CRON=YES bash scripts/backup-scheduled.sh
+assert_fail "incident hook refuses live email" \
+  env INCIDENT_NOTIFY_EMAIL=true bash scripts/incident-notify.sh backup-failed test
+assert_ok "incident hook writes a local log" \
+  env INCIDENT_LOG="$WORK/incidents.log" bash scripts/incident-notify.sh backup-failed test
+assert_ok "incident log exists" test -f "$WORK/incidents.log"
+
 : >"$STATE/app.running"
 : >"$STATE/worker.running"
 assert_fail "postgres unavailable" \
@@ -590,6 +642,123 @@ assert_file_missing "--plan missing-ref did not create state dir" "$plan_state_d
 assert_ok "vps-rollback --plan A" bash scripts/vps-rollback.sh --plan A
 assert_ok "vps-rollback --plan B" bash scripts/vps-rollback.sh --plan B
 
+# Isolated rollback apply: stub docker, temp git repo, no production volumes.
+ROLLBACK_ROOT="$WORK/rollback-app"
+mkdir -p "$ROLLBACK_ROOT/scripts/lib" "$ROLLBACK_ROOT/.vps-state" "$WORK/rollback-bin"
+cp scripts/vps-rollback.sh scripts/restore-vps.sh "$ROLLBACK_ROOT/scripts/"
+cp scripts/lib/vps-common.sh "$ROLLBACK_ROOT/scripts/lib/"
+cp docker-compose.prod.yml "$ROLLBACK_ROOT/docker-compose.prod.yml"
+cp "$ENV_PROBE" "$ROLLBACK_ROOT/.env.production"
+git -C "$ROLLBACK_ROOT" init -q
+git -C "$ROLLBACK_ROOT" config user.email "probe@example.test"
+git -C "$ROLLBACK_ROOT" config user.name "probe"
+echo old >"$ROLLBACK_ROOT/VERSION"
+git -C "$ROLLBACK_ROOT" add VERSION
+git -C "$ROLLBACK_ROOT" commit -q -m "old"
+old_sha="$(git -C "$ROLLBACK_ROOT" rev-parse HEAD)"
+echo new >"$ROLLBACK_ROOT/VERSION"
+git -C "$ROLLBACK_ROOT" add VERSION
+git -C "$ROLLBACK_ROOT" commit -q -m "new"
+new_sha="$(git -C "$ROLLBACK_ROOT" rev-parse HEAD)"
+printf '%s\n' "$old_sha" >"$ROLLBACK_ROOT/.vps-state/previous-sha"
+DOCKER_LOG="$WORK/rollback-docker.log"
+: >"$DOCKER_LOG"
+cat >"$WORK/rollback-bin/docker" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >>"$DOCKER_LOG"
+if [[ "\$1" == "info" ]]; then
+  exit 0
+fi
+if [[ "\$1" == "image" && "\$2" == "inspect" ]]; then
+  if [[ "\${ROLLBACK_PREV_IMAGE:-present}" == "missing" ]]; then
+    exit 1
+  fi
+  exit 0
+fi
+exit 0
+EOF
+chmod +x "$WORK/rollback-bin/docker"
+
+# Probe restore files for scenario B, still isolated.
+rb_dump="$BACKUP/polka-db-20261224T000000Z.dump"
+rb_media="$BACKUP/polka-media-20261224T000000Z.tar.gz"
+rb_manifest="$BACKUP/polka-20261224T000000Z.sha256"
+# Reuse the latest successful probe backup set if present; otherwise skip is a fail.
+if [[ ! -f "$dump" || ! -f "$media" || ! -f "$manifest" ]]; then
+  log_fail "rollback apply tests need the earlier probe backup set"
+else
+  rb_dump="$dump"
+  rb_media="$media"
+  rb_manifest="$manifest"
+fi
+
+assert_ok "rollback --apply A retags previous image and checks health" \
+  env PATH="$WORK/rollback-bin:$PATH" VPS_RUNTIME=compose VPS_APP_DIR="$ROLLBACK_ROOT" \
+  COMPOSE_FILE="$ROLLBACK_ROOT/docker-compose.prod.yml" ENV_FILE="$ROLLBACK_ROOT/.env.production" \
+  VPS_STATE_DIR="$ROLLBACK_ROOT/.vps-state" HEALTHCHECK_ATTEMPTS=1 HEALTHCHECK_INTERVAL_SECONDS=1 \
+  bash "$ROLLBACK_ROOT/scripts/vps-rollback.sh" --apply A
+if [[ "$(git -C "$ROLLBACK_ROOT" rev-parse HEAD)" == "$old_sha" ]]; then
+  log_pass "rollback A checked out previous SHA"
+else
+  log_fail "rollback A did not check out previous SHA"
+fi
+if grep -q 'tag polka-social:prod-prev polka-social:prod' "$DOCKER_LOG"; then
+  log_pass "rollback A retagged prod-prev"
+else
+  log_fail "rollback A did not retag prod-prev"
+fi
+if grep -q 'up -d app worker caddy' "$DOCKER_LOG"; then
+  log_pass "rollback A started app worker caddy"
+else
+  log_fail "rollback A did not start services"
+fi
+
+git -C "$ROLLBACK_ROOT" checkout -q "$new_sha"
+: >"$DOCKER_LOG"
+: >"$STATE/app.running"
+: >"$STATE/worker.running"
+assert_ok "rollback --apply B restores, keeps writers stopped, then starts previous image" \
+  env PATH="$WORK/rollback-bin:$PATH" VPS_RUNTIME=compose VPS_APP_DIR="$ROLLBACK_ROOT" \
+  COMPOSE_FILE="$ROLLBACK_ROOT/docker-compose.prod.yml" ENV_FILE="$ROLLBACK_ROOT/.env.production" \
+  VPS_STATE_DIR="$ROLLBACK_ROOT/.vps-state" HEALTHCHECK_ATTEMPTS=1 HEALTHCHECK_INTERVAL_SECONDS=1 \
+  CONFIRM_RESTORE=YES RESTORE_CONFIRM=RESTORE \
+  DB_BACKUP="$rb_dump" MEDIA_BACKUP="$rb_media" BACKUP_MANIFEST="$rb_manifest" \
+  bash "$ROLLBACK_ROOT/scripts/vps-rollback.sh" --apply B
+if grep -q 'up -d app worker caddy' "$DOCKER_LOG"; then
+  log_pass "rollback B started previous stack after restore"
+else
+  log_fail "rollback B did not start previous stack"
+fi
+if grep -E 'up -d app worker$' "$DOCKER_LOG" >/dev/null; then
+  log_fail "rollback B restore started current writers before previous image"
+else
+  log_pass "rollback B restore kept writers stopped until previous image"
+fi
+if [[ "$(git -C "$ROLLBACK_ROOT" rev-parse HEAD)" == "$old_sha" ]]; then
+  log_pass "rollback B checked out previous SHA"
+else
+  log_fail "rollback B did not check out previous SHA"
+fi
+
+assert_fail "rollback --apply A without previous SHA" \
+  env PATH="$WORK/rollback-bin:$PATH" VPS_RUNTIME=compose VPS_APP_DIR="$ROLLBACK_ROOT" \
+  COMPOSE_FILE="$ROLLBACK_ROOT/docker-compose.prod.yml" ENV_FILE="$ROLLBACK_ROOT/.env.production" \
+  VPS_STATE_DIR="$WORK/missing-rollback-state" \
+  bash "$ROLLBACK_ROOT/scripts/vps-rollback.sh" --apply A
+
+: >"$DOCKER_LOG"
+printf '%s\n' "$old_sha" >"$ROLLBACK_ROOT/.vps-state/previous-sha"
+assert_ok "rollback --apply A rebuilds when prod-prev is missing" \
+  env PATH="$WORK/rollback-bin:$PATH" VPS_RUNTIME=compose ROLLBACK_PREV_IMAGE=missing VPS_APP_DIR="$ROLLBACK_ROOT" \
+  COMPOSE_FILE="$ROLLBACK_ROOT/docker-compose.prod.yml" ENV_FILE="$ROLLBACK_ROOT/.env.production" \
+  VPS_STATE_DIR="$ROLLBACK_ROOT/.vps-state" HEALTHCHECK_ATTEMPTS=1 HEALTHCHECK_INTERVAL_SECONDS=1 \
+  bash "$ROLLBACK_ROOT/scripts/vps-rollback.sh" --apply A
+if grep -q 'build app' "$DOCKER_LOG"; then
+  log_pass "rollback A rebuilt image without prod-prev"
+else
+  log_fail "rollback A did not rebuild missing prod-prev"
+fi
+
 assert_fail "vps-up rejects mailbox" \
   bash -c 'source scripts/lib/vps-common.sh && echo AUTH_DEV_MAILBOX=true >>'"$ENV_PROBE"' && vps_validate_production_env_file "'"$ENV_PROBE"'"'
 
@@ -692,6 +861,11 @@ assert_file_missing "rotated oldest dump" "$rotate_dir/polka-db-20260101T000000Z
 assert_ok "rotate kept newest dump" test -f "$rotate_dir/polka-db-20260103T000000Z.dump"
 assert_fail "backup rotate refuses KEEP_BACKUPS=0" \
   env BACKUP_DIR="$rotate_dir" KEEP_BACKUPS=0 bash scripts/backup-rotate.sh
+
+assert_ok "scheduled backup verifies checksums and retention on probe" \
+  "${common_probe[@]}" BACKUP_RESTORE_TEST=YES KEEP_BACKUPS=14 \
+  bash scripts/backup-scheduled.sh
+assert_ok "scheduled backup wrote status" test -f "$BACKUP/last-backup.status"
 
 if [[ "$FAIL" -ne 0 ]]; then
   echo "vps-ops tests: $PASS passed, $FAIL failed" >&2

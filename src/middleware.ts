@@ -1,6 +1,8 @@
 import { getToken } from "next-auth/jwt";
 import { NextResponse, type NextRequest } from "next/server";
 
+import { contentSecurityPolicy, createCspNonce } from "@/server/security/csp";
+
 const DEFAULT_SESSION_CHECK_TIMEOUT_MS = 3_000;
 
 function sessionCheckTimeoutMs() {
@@ -20,21 +22,42 @@ function sessionCheckOrigin() {
   return `http://127.0.0.1:${process.env.PORT || "3000"}`;
 }
 
+function applyCsp(request: NextRequest, response: NextResponse, nonce: string) {
+  const csp = contentSecurityPolicy(nonce);
+  response.headers.set("Content-Security-Policy", csp);
+  response.headers.set("x-nonce", nonce);
+  return response;
+}
+
+function nextWithCsp(request: NextRequest, nonce: string) {
+  const requestHeaders = new Headers(request.headers);
+  requestHeaders.set("x-nonce", nonce);
+  requestHeaders.set("Content-Security-Policy", contentSecurityPolicy(nonce));
+  return applyCsp(
+    request,
+    NextResponse.next({
+      request: { headers: requestHeaders },
+    }),
+    nonce,
+  );
+}
+
 /**
- * Edge middleware: decode JWT locally, then confirm sessionVersion via the
- * Node session-check route so password-reset invalidation matches Node auth().
+ * Edge middleware: CSP nonce on every document, then session checks for /app and /admin.
+ * JWT is decoded locally, then sessionVersion is confirmed via the Node session-check route.
  * Fail closed if the check cannot run (no weaker auth on Edge).
  */
 export async function middleware(request: NextRequest) {
+  const nonce = createCspNonce();
   const path = request.nextUrl.pathname;
   const needsAuth = path.startsWith("/app") || path.startsWith("/admin");
   if (!needsAuth) {
-    return NextResponse.next();
+    return nextWithCsp(request, nonce);
   }
 
   const secret = process.env.AUTH_SECRET;
   if (!secret) {
-    return NextResponse.redirect(new URL("/login", request.url));
+    return applyCsp(request, NextResponse.redirect(new URL("/login", request.url)), nonce);
   }
 
   const token = await getToken({
@@ -45,7 +68,7 @@ export async function middleware(request: NextRequest) {
   if (!token?.sub) {
     const login = new URL("/login", request.url);
     login.searchParams.set("callbackUrl", path);
-    return NextResponse.redirect(login);
+    return applyCsp(request, NextResponse.redirect(login), nonce);
   }
 
   const checkUrl = new URL("/api/auth/session-check", sessionCheckOrigin());
@@ -69,12 +92,12 @@ export async function middleware(request: NextRequest) {
   if (!valid) {
     const login = new URL("/login", request.url);
     login.searchParams.set("session", "expired");
-    return NextResponse.redirect(login);
+    return applyCsp(request, NextResponse.redirect(login), nonce);
   }
 
-  return NextResponse.next();
+  return nextWithCsp(request, nonce);
 }
 
 export const config = {
-  matcher: ["/app/:path*", "/admin", "/admin/:path*"],
+  matcher: ["/((?!api/|_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)"],
 };
