@@ -34,10 +34,6 @@ test ! -e "$work/unpacked/identity.txt"
 grep -q '  .env.production$' "$work/unpacked/polka-$stamp.sha256"
 
 
- "$work/unpacked/polka-release-$stamp.txt"
-grep -q "  polka-release-$stamp.txt$" "$work/unpacked/polka-$stamp.sha256"
-test ! -e "$work/unpacked/identity.txt"
-grep -q '  .env.production$' "$work/unpacked/polka-$stamp.sha256"
 
 BUNDLE_MANIFEST="$work/backups/polka-$stamp.bundle.sha256" ENCRYPTED_BACKUP="$bundle" \
   AGE_IDENTITY="$work/identity.txt" CONFIRM_RESTORE=YES RESTORE_VERIFY_ONLY=YES \
