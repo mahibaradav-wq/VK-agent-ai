@@ -8,7 +8,7 @@ Production Compose хранит PostgreSQL в Docker-томе `postgres_data`, �
 - Медиатека: архив содержимого `/app/data/media`.
 - SHA-256: контрольные суммы обоих файлов.
 
-`.env.production` включается только в зашифрованный age bundle; в открытые DB/media архивы она не добавляется. Сертификаты Caddy и конфигурация сервера в backup bundle не входят. Закрытый age identity хранится отдельно.
+`.env.production` и release metadata (точный Git commit) включаются только в зашифрованный age bundle; в открытые DB/media архивы они не добавляются. Сертификаты Caddy и конфигурация сервера в backup bundle не входят. Закрытый age identity хранится отдельно. Для полного восстановления на новом сервере используйте [runbook чистого VPS](disaster-recovery.md).
 
 ## Создание копии на VPS
 
