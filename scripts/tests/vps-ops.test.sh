@@ -478,6 +478,27 @@ assert_fail "restore postgres error leaves services stopped" \
   bash scripts/restore-vps.sh
 assert_file_missing "app not started after failed db restore" "$STATE/app.running"
 
+# A restore is not complete until the restarted app and worker pass readiness.
+echo "changed-after-backup" >"$MEDIA/photo.txt"
+vps_probe_exec psql -c 'CREATE TABLE IF NOT EXISTS vps_restore_health_guard(id int);' >/dev/null
+: >"$STATE/app.running"
+: >"$STATE/worker.running"
+assert_fail "readiness failure rolls database and media back to safety snapshot" \
+  "${common_probe[@]}" PROBE_FAIL_INTERNAL_HEALTH=true CONFIRM_RESTORE=YES RESTORE_CONFIRM=RESTORE \
+  DB_BACKUP="$dump" MEDIA_BACKUP="$media" BACKUP_MANIFEST="$manifest" \
+  bash scripts/restore-vps.sh
+assert_file_missing "app remains stopped after restore readiness failure" "$STATE/app.running"
+if vps_probe_exec psql -tAc "SELECT to_regclass('public.vps_restore_health_guard');" | grep -q vps_restore_health_guard; then
+  log_pass "readiness failure restored pre-restore database"
+else
+  log_fail "readiness failure left target database active"
+fi
+if grep -q "changed-after-backup" "$MEDIA/photo.txt"; then
+  log_pass "readiness failure restored pre-restore media"
+else
+  log_fail "readiness failure left target media active"
+fi
+
 echo "changed-after-backup" >"$MEDIA/photo.txt"
 vps_probe_exec psql -c 'CREATE TABLE IF NOT EXISTS vps_probe_marker(id int);' >/dev/null
 : >"$STATE/app.running"
