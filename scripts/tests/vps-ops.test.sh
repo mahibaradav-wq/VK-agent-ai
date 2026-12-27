@@ -416,6 +416,56 @@ assert_fail "existing requested snapshot path rejected before stopping writers" 
 assert_ok "app remains running after invalid snapshot path" test -f "$STATE/app.running"
 assert_ok "worker remains running after invalid snapshot path" test -f "$STATE/worker.running"
 
+# Full encrypted recovery drill: age bundle -> verified extraction -> real probe restore -> app/worker readiness.
+if command -v age >/dev/null 2>&1 && command -v age-keygen >/dev/null 2>&1; then
+  encrypted_backup_dir="$WORK/encrypted-backups"
+  recovered_config_dir="$WORK/recovered-config"
+  mkdir -m 700 "$encrypted_backup_dir" "$recovered_config_dir"
+  age-keygen -o "$WORK/recovery-identity.txt" >"$WORK/recovery-keygen.log" 2>&1
+  recovery_recipient="$(grep -Eo 'age1[0-9a-z]+' "$WORK/recovery-keygen.log" | head -n1)"
+  if [[ -z "$recovery_recipient" ]]; then
+    log_fail "age recovery identity did not produce a recipient"
+  else
+    printf 'AUTH_SECRET=probe-recovery-only\\nTOKEN_ENCRYPTION_KEY=probe-recovery-key\\n' >"$WORK/.env.production"
+    assert_ok "create encrypted recovery bundle" \
+      env BACKUP_DIR="$encrypted_backup_dir" BACKUP_AGE_RECIPIENT="$recovery_recipient" \
+      DB_BACKUP="$dump" MEDIA_BACKUP="$media" BACKUP_MANIFEST="$manifest" \
+      ENV_FILE="$WORK/.env.production" bash scripts/backup-encrypt.sh
+    encrypted_bundle="$encrypted_backup_dir/$(basename "$manifest" .sha256).bundle.tar.gz.age"
+    encrypted_bundle_manifest="$encrypted_backup_dir/$(basename "$manifest" .sha256).bundle.sha256"
+    vps_probe_exec psql -c 'CREATE TABLE IF NOT EXISTS encrypted_restore_guard(id int);' >/dev/null
+    printf 'tampered-after-encryption\\n' >"$MEDIA/photo.txt"
+    assert_ok "full encrypted recovery restores database media and configuration" \
+      "${common_probe[@]}" CONFIRM_RESTORE=YES RESTORE_CONFIRM=RESTORE \
+      ENCRYPTED_BACKUP="$encrypted_bundle" BUNDLE_MANIFEST="$encrypted_bundle_manifest" \
+      AGE_IDENTITY="$WORK/recovery-identity.txt" RESTORE_CONFIG_OUTPUT="$recovered_config_dir/.env.production" \
+      ENV_FILE="$WORK/.env.production" bash scripts/restore-encrypted-backup.sh
+    if vps_probe_exec psql -tAc "SELECT to_regclass('public.encrypted_restore_guard');" | grep -q encrypted_restore_guard; then
+      log_fail "encrypted recovery did not restore the pre-backup database"
+    else
+      log_pass "encrypted recovery restored the database dump"
+    fi
+    if grep -q "cabinet-photo" "$MEDIA/photo.txt"; then
+      log_pass "encrypted recovery restored media content"
+    else
+      log_fail "encrypted recovery media content"
+    fi
+    if [[ -f "$recovered_config_dir/.env.production" && "$(stat -c '%a' "$recovered_config_dir/.env.production")" == "600" ]] \
+      && cmp -s "$WORK/.env.production" "$recovered_config_dir/.env.production"; then
+      log_pass "encrypted recovery exported the matching private configuration"
+    else
+      log_fail "encrypted recovery configuration export"
+    fi
+    if [[ -f "$STATE/app.running" && -f "$STATE/worker.running" ]]; then
+      log_pass "encrypted recovery passed app and worker readiness"
+    else
+      log_fail "encrypted recovery did not restore app and worker readiness"
+    fi
+  fi
+else
+  log_fail "age and age-keygen are required for the full encrypted recovery drill"
+fi
+
 # A safety snapshot must be checksum-verified before it can overwrite live state.
 vps_probe_exec psql -c 'CREATE TABLE IF NOT EXISTS vps_snapshot_guard(id int);' >/dev/null
 snapshot_check="$WORK/snapshot-check"
