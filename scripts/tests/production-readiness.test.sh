@@ -17,4 +17,9 @@ fi
 grep -Fq 'env.READY_REQUIRE_WORKER === "true"' src/server/ops/health.ts
 grep -Fq 'prisma.opsHeartbeat.upsert' src/server/queue/heartbeat.ts
 
+# Initial installation must use the same readiness gate as later updates.
+grep -Fq 'vps_wait_for_internal_health' scripts/vps-up.sh
+grep -Fq 'vps_wait_for_internal_health()' scripts/lib/vps-common.sh
+bash scripts/tests/first-install-readiness.test.sh
+
 echo "Production worker readiness contract: PASS"

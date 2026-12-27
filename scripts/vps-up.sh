@@ -54,6 +54,13 @@ fi
 FIRST_INSTALL=YES COMPOSE_FILE="$COMPOSE_FILE" ENV_FILE="$ENV_FILE" bash "$SCRIPT_DIR/vps-migrate.sh"
 
 docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" up -d --build app worker caddy
-echo "Сайт должен открыться на https://$domain после выпуска сертификата (обычно 1–2 минуты)."
-echo "Проверьте: curl -fsS https://$domain/api/health"
-echo "Миграции Prisma больше не выполняются при каждом старте app — только через scripts/vps-migrate.sh."
+
+# /api/ready requires a fresh worker heartbeat in production. Do not report a
+# successful first install while background publishing is unavailable.
+if vps_wait_for_internal_health; then
+  echo "Сайт должен открыться на https://$domain после выпуска сертификата (обычно 1–2 минуты)."
+  echo "Проверьте: curl -fsS https://$domain/api/health"
+  echo "Миграции Prisma больше не выполняются при каждом старте app — только через scripts/vps-migrate.sh."
+else
+  exit $?
+fi
