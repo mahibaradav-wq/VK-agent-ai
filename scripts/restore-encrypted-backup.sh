@@ -55,8 +55,25 @@ if [[ "${RESTORE_VERIFY_ONLY:-NO}" == "YES" ]]; then
   echo "Encrypted bundle, internal checksum manifest, database dump, media archive and config verified."
   exit 0
 fi
-echo "Decrypted production configuration is available only in the private temporary directory."
-echo "Inspect and transfer it to the recovery host through a secure channel; it is not installed automatically."
+: "${RESTORE_CONFIG_OUTPUT:?Set RESTORE_CONFIG_OUTPUT to a new path in a private directory (mode 700)}"
+[[ "$RESTORE_CONFIG_OUTPUT" == /* ]] || { echo "RESTORE_CONFIG_OUTPUT must be an absolute path." >&2; exit 1; }
+config_dir="$(dirname "$RESTORE_CONFIG_OUTPUT")"
+[[ -d "$config_dir" && ! -L "$config_dir" ]] || { echo "RESTORE_CONFIG_OUTPUT parent must be an existing, non-symlink private directory." >&2; exit 1; }
+config_dir="$(realpath "$config_dir")"
+config_mode="$(stat -c '%a' "$config_dir")"
+(( (8#$config_mode & 077) == 0 )) || { echo "RESTORE_CONFIG_OUTPUT parent directory must not grant group or other access (use chmod 700)." >&2; exit 1; }
+[[ ! -e "$RESTORE_CONFIG_OUTPUT" && ! -L "$RESTORE_CONFIG_OUTPUT" ]] || { echo "RESTORE_CONFIG_OUTPUT already exists; refusing to overwrite it." >&2; exit 1; }
+config_tmp="$(mktemp "$config_dir/.polka-env.XXXXXX")"
+cp -- "$work/${configs[0]}" "$config_tmp"
+chmod 600 "$config_tmp"
+if ! ln -- "$config_tmp" "$RESTORE_CONFIG_OUTPUT"; then
+  rm -f -- "$config_tmp"
+  echo "Could not publish the recovered configuration without overwriting an existing file." >&2
+  exit 1
+fi
+rm -f -- "$config_tmp"
+echo "Production configuration exported securely to: $RESTORE_CONFIG_OUTPUT"
+echo "Review it before installing; current AUTH_SECRET and TOKEN_ENCRYPTION_KEY must not be replaced blindly."
 if [[ "${dumps[0]}" =~ ^polka-db-([0-9]{8}T[0-9]{6}Z)\.dump$ ]]; then
   stamp="${BASH_REMATCH[1]}"
 else
