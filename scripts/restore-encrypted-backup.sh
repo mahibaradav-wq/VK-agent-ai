@@ -23,7 +23,14 @@ manifest_names="$(awk '{ separator = index($0, "  "); if (separator > 0) print s
 chmod 600 "$AGE_IDENTITY"
 work="$(mktemp -d "${TMPDIR:-/tmp}/polka-restore-age.XXXXXX")"
 chmod 700 "$work"
-trap 'rm -rf "$work"' EXIT
+config_tmp=""
+cleanup_restore_workspace() {
+  if [[ -n "${config_tmp:-}" ]]; then
+    rm -f -- "$config_tmp"
+  fi
+  rm -rf -- "$work"
+}
+trap cleanup_restore_workspace EXIT
 
 age -d -i "$AGE_IDENTITY" -o "$work/bundle.tar.gz" "$ENCRYPTED_BACKUP"
 python3 - "$work/bundle.tar.gz" <<'PY'
@@ -102,12 +109,19 @@ config_mode="$(stat -c '%a' "$config_dir")"
 config_tmp="$(mktemp "$config_dir/.polka-env.XXXXXX")"
 cp -- "$work/${configs[0]}" "$config_tmp"
 chmod 600 "$config_tmp"
-if ! ln -- "$config_tmp" "$RESTORE_CONFIG_OUTPUT"; then
-  rm -f -- "$config_tmp"
-  echo "Could not publish the recovered configuration without overwriting an existing file." >&2
-  exit 1
+if ln -- "$config_tmp" "$RESTORE_CONFIG_OUTPUT"; then
+  : 
+else
+  publish_status=$?
+  if [[ -e "$RESTORE_CONFIG_OUTPUT" || -L "$RESTORE_CONFIG_OUTPUT" ]]; then
+    echo "Recovered configuration destination appeared before publication; refusing to overwrite it." >&2
+  else
+    echo "Failed to publish recovered configuration (link operation exit: $publish_status)." >&2
+  fi
+  exit "$publish_status"
 fi
 rm -f -- "$config_tmp"
+config_tmp=""
 echo "Production configuration exported securely to: $RESTORE_CONFIG_OUTPUT"
 echo "Recorded application commit: $release_sha (worktree: $release_worktree)."
 echo "Recover this exact commit before starting app/worker; do not run an unverified newer image."
