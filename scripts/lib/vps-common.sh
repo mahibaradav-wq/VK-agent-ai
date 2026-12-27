@@ -833,6 +833,30 @@ vps_snapshot_live_state() {
 
 vps_restore_live_snapshot() {
   local dest_dir="$1"
+  local manifest_names expected_names
+
+  for file in pre-restore.dump pre-restore-media.tar.gz pre-restore.sha256; do
+    [[ -f "$dest_dir/$file" && ! -L "$dest_dir/$file" && -s "$dest_dir/$file" ]] || {
+      echo "Pre-restore safety snapshot is incomplete: $file" >&2
+      return 1
+    }
+  done
+
+  manifest_names="$(awk '{ separator = index($0, "  "); if (separator > 0) print substr($0, separator + 2) }' "$dest_dir/pre-restore.sha256" | sort)"
+  expected_names="$(printf '%s\\n' pre-restore.dump pre-restore-media.tar.gz | sort)"
+  [[ "$manifest_names" == "$expected_names" ]] || {
+    echo "Pre-restore safety snapshot manifest does not match its files." >&2
+    return 1
+  }
+
+  (
+    cd "$dest_dir"
+    sha256sum --check pre-restore.sha256
+  ) || {
+    echo "Pre-restore safety snapshot checksum verification failed." >&2
+    return 1
+  }
+
   vps_restore_database "$dest_dir/pre-restore.dump" || return 1
   vps_extract_media "$dest_dir/pre-restore-media.tar.gz" || return 1
 }
