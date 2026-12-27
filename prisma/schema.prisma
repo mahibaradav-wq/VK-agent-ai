@@ -952,6 +952,8 @@ model RateLimitBucket {
   key     String   @id
   count   Int
   resetAt DateTime
+
+  @@index([resetAt])
 }
 
 model OpsHeartbeat {
