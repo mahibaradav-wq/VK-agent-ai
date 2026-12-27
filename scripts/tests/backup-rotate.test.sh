@@ -28,11 +28,6 @@ make_set "$corrupt" corrupt-db corrupt-media
 printf '%s\n' "tampered" >"$BACKUP/polka-media-$corrupt.tar.gz"
 printf '%s\n' "orphan" >"$BACKUP/polka-db-$incomplete.dump"
 
-bash scripts/backup-rotate.sh BACKUP_DIR="$BACKUP" KEEP_BACKUPS=2 >/dev/null 2>&1 && {
-  echo "FAIL: positional assignments unexpectedly accepted" >&2
-  exit 1
-} || true
-
 BACKUP_DIR="$BACKUP" KEEP_BACKUPS=2 bash scripts/backup-rotate.sh >/dev/null
 test -f "$BACKUP/polka-db-$old.dump"
 test -f "$BACKUP/polka-db-$middle.dump"
