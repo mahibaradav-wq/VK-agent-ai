@@ -82,6 +82,48 @@ if grep -q "restore handoff accepted" "$work/config-only.log"; then
   exit 1
 fi
 
+# Failed config copies must not leave partial secret files behind.
+mkdir "$work/failing-copy-bin" "$work/failing-copy-output"
+cat >"$work/failing-copy-bin/cp" <<'EOF'
+#!/usr/bin/env bash
+for target in "$@"; do :; done
+printf 'partial-secret' >"$target"
+exit 42
+EOF
+chmod +x "$work/failing-copy-bin/cp"
+if copy_failure_output="$(PATH="$work/failing-copy-bin:$PATH" BUNDLE_MANIFEST="$work/backups/polka-$stamp.bundle.sha256" \
+  ENCRYPTED_BACKUP="$bundle" AGE_IDENTITY="$work/identity.txt" \
+  RESTORE_CONFIG_OUTPUT="$work/failing-copy-output/.env.production" \
+  CONFIRM_RESTORE=YES RESTORE_CONFIG_ONLY=YES \
+  bash "$work/fake-root/scripts/restore-encrypted-backup.sh" 2>&1)"; then
+  echo "FAIL: injected partial config copy unexpectedly succeeded." >&2
+  exit 1
+fi
+[[ ! -e "$work/failing-copy-output/.env.production" ]]
+[[ -z "$(find "$work/failing-copy-output" -maxdepth 1 -name '.polka-env.*' -print -quit)" ]]
+echo "PASS failed config copy removes partial secret file"
+
+# An unexpected link failure must be distinguished from a destination conflict.
+mkdir "$work/failing-link-bin" "$work/failing-link-output"
+cat >"$work/failing-link-bin/ln" <<'EOF'
+#!/usr/bin/env bash
+exit 37
+EOF
+chmod +x "$work/failing-link-bin/ln"
+if link_failure_output="$(PATH="$work/failing-link-bin:$PATH" BUNDLE_MANIFEST="$work/backups/polka-$stamp.bundle.sha256" \
+  ENCRYPTED_BACKUP="$bundle" AGE_IDENTITY="$work/identity.txt" \
+  RESTORE_CONFIG_OUTPUT="$work/failing-link-output/.env.production" \
+  CONFIRM_RESTORE=YES RESTORE_CONFIG_ONLY=YES \
+  bash "$work/fake-root/scripts/restore-encrypted-backup.sh" 2>&1)"; then
+  echo "FAIL: injected config publication failure unexpectedly succeeded." >&2
+  exit 1
+fi
+[[ "$link_failure_output" == *"link operation exit: 37"* ]]
+[[ "$link_failure_output" != *"destination appeared"* ]]
+[[ ! -e "$work/failing-link-output/.env.production" ]]
+[[ -z "$(find "$work/failing-link-output" -maxdepth 1 -name '.polka-env.*' -print -quit)" ]]
+echo "PASS config publication failure is classified and cleaned"
+
 BUNDLE_MANIFEST="$work/backups/polka-$stamp.bundle.sha256" ENCRYPTED_BACKUP="$bundle" \
   AGE_IDENTITY="$work/identity.txt" RESTORE_CONFIG_OUTPUT="$work/recovered/.env.production" \
   CONFIRM_RESTORE=YES RESTORE_CONFIRM=RESTORE \
