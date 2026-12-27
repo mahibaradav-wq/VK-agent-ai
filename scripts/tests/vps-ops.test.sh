@@ -749,11 +749,7 @@ assert_file_missing "--plan missing-ref did not create state dir" "$plan_state_d
 
 assert_ok "vps-rollback --plan A" bash scripts/vps-rollback.sh --plan A
 assert_ok "vps-rollback --plan B" bash scripts/vps-rollback.sh --plan B
-if grep -F 'rollback_snapshot_dir="$STATE_DIR/pre-rollback-$(date -u +%Y%m%dT%H%M%SZ)-${BASHPID}"' scripts/vps-rollback.sh >/dev/null; then
-  log_pass "rollback safety snapshot path has a process-unique suffix"
-else
-  log_fail "rollback safety snapshot path is not process-unique"
-fi
+# Runtime uniqueness is verified below by holding the timestamp constant across two rollback processes.
 
 # Isolated rollback apply: stub docker, temp git repo, no production volumes.
 ROLLBACK_ROOT="$WORK/rollback-app"
@@ -762,6 +758,26 @@ cp scripts/vps-rollback.sh scripts/restore-vps.sh "$ROLLBACK_ROOT/scripts/"
 cp scripts/lib/vps-common.sh "$ROLLBACK_ROOT/scripts/lib/"
 cp docker-compose.prod.yml "$ROLLBACK_ROOT/docker-compose.prod.yml"
 cp "$ENV_PROBE" "$ROLLBACK_ROOT/.env.production"
+mv "$ROLLBACK_ROOT/scripts/restore-vps.sh" "$ROLLBACK_ROOT/scripts/restore-vps.real.sh"
+cat >"$ROLLBACK_ROOT/scripts/restore-vps.sh" <<'EOF'
+#!/usr/bin/env bash
+set -Eeuo pipefail
+printf '%s\\n' "$RESTORE_SNAPSHOT_DIR" >>"$ROLLBACK_SNAPSHOT_LOG"
+exec bash "$(dirname "${BASH_SOURCE[0]}")/restore-vps.real.sh"
+EOF
+chmod +x "$ROLLBACK_ROOT/scripts/restore-vps.sh"
+cat >"$WORK/rollback-bin/date" <<'EOF'
+#!/usr/bin/env bash
+if [[ "$*" == "-u +%Y%m%dT%H%M%SZ" ]]; then
+  printf '20261228T010203Z\\n'
+else
+  exec /bin/date "$@"
+fi
+EOF
+chmod +x "$WORK/rollback-bin/date"
+ROLLBACK_SNAPSHOT_LOG="$WORK/rollback-snapshot-paths.log"
+: >"$ROLLBACK_SNAPSHOT_LOG"
+
 git -C "$ROLLBACK_ROOT" init -q
 git -C "$ROLLBACK_ROOT" config user.email "probe@example.test"
 git -C "$ROLLBACK_ROOT" config user.name "probe"
@@ -820,6 +836,23 @@ if grep -q 'tag polka-social:prod-prev polka-social:prod' "$DOCKER_LOG"; then
 else
   log_fail "rollback A did not retag prod-prev"
 fi
+# Repeat rollback B with the same timestamp; BASHPID must keep snapshot paths distinct.
+git -C "$ROLLBACK_ROOT" checkout -q "$new_sha"
+assert_ok "second rollback --apply B completes with fixed timestamp" \
+  env PATH="$WORK/rollback-bin:$PATH" VPS_RUNTIME=compose VPS_APP_DIR="$ROLLBACK_ROOT" \
+  COMPOSE_FILE="$ROLLBACK_ROOT/docker-compose.prod.yml" ENV_FILE="$ROLLBACK_ROOT/.env.production" \
+  VPS_STATE_DIR="$ROLLBACK_ROOT/.vps-state" HEALTHCHECK_ATTEMPTS=1 HEALTHCHECK_INTERVAL_SECONDS=1 \
+  CONFIRM_RESTORE=YES RESTORE_CONFIRM=RESTORE ROLLBACK_SNAPSHOT_LOG="$ROLLBACK_SNAPSHOT_LOG" \
+  DB_BACKUP="$rb_dump" MEDIA_BACKUP="$rb_media" BACKUP_MANIFEST="$rb_manifest" \
+  bash "$ROLLBACK_ROOT/scripts/vps-rollback.sh" --apply B
+snapshot_path_count="$(wc -l <"$ROLLBACK_SNAPSHOT_LOG" | tr -d ' ')"
+unique_snapshot_path_count="$(sort -u "$ROLLBACK_SNAPSHOT_LOG" | wc -l | tr -d ' ')"
+if [[ "$snapshot_path_count" == "2" && "$unique_snapshot_path_count" == "2" ]]; then
+  log_pass "rollback snapshot paths are unique across same-second processes"
+else
+  log_fail "rollback snapshot paths collide across same-second processes"
+  cat "$ROLLBACK_SNAPSHOT_LOG" >&2
+fi
 if grep -q 'up -d app worker caddy' "$DOCKER_LOG"; then
   log_pass "rollback A started app worker caddy"
 else
@@ -834,7 +867,7 @@ assert_ok "rollback --apply B restores, keeps writers stopped, then starts previ
   env PATH="$WORK/rollback-bin:$PATH" VPS_RUNTIME=compose VPS_APP_DIR="$ROLLBACK_ROOT" \
   COMPOSE_FILE="$ROLLBACK_ROOT/docker-compose.prod.yml" ENV_FILE="$ROLLBACK_ROOT/.env.production" \
   VPS_STATE_DIR="$ROLLBACK_ROOT/.vps-state" HEALTHCHECK_ATTEMPTS=1 HEALTHCHECK_INTERVAL_SECONDS=1 \
-  CONFIRM_RESTORE=YES RESTORE_CONFIRM=RESTORE \
+  CONFIRM_RESTORE=YES RESTORE_CONFIRM=RESTORE ROLLBACK_SNAPSHOT_LOG="$ROLLBACK_SNAPSHOT_LOG" \
   DB_BACKUP="$rb_dump" MEDIA_BACKUP="$rb_media" BACKUP_MANIFEST="$rb_manifest" \
   bash "$ROLLBACK_ROOT/scripts/vps-rollback.sh" --apply B
 if grep -q 'up -d app worker caddy' "$DOCKER_LOG"; then
