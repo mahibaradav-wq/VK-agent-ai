@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 
+import { prisma } from "@/server/db/prisma";
+
 import {
   AUTH_RATE_LIMITS,
   consumeDistributedRateLimit,
@@ -44,6 +46,22 @@ describe("auth rate limit", () => {
     expect(rateLimitStore({ VITEST: "true" })).toBe("memory");
     expect(rateLimitStore({ RATE_LIMIT_STORE: "postgres" })).toBe("postgres");
     expect(rateLimitStore({})).toBe("postgres");
+  });
+
+  it("removes expired postgres buckets during rate limit checks", async () => {
+    const previous = process.env.RATE_LIMIT_STORE;
+    process.env.RATE_LIMIT_STORE = "postgres";
+    const key = `expired:${Date.now()}`;
+    try {
+      await prisma.rateLimitBucket.create({
+        data: { key, count: 1, resetAt: new Date(Date.now() - 60_000) },
+      });
+      await consumeDistributedRateLimit(`active:${key}`, 2, 60_000, Date.now());
+      expect(await prisma.rateLimitBucket.findUnique({ where: { key } })).toBeNull();
+    } finally {
+      if (previous === undefined) delete process.env.RATE_LIMIT_STORE;
+      else process.env.RATE_LIMIT_STORE = previous;
+    }
   });
 
   it("shares a postgres counter across callers", async () => {
