@@ -28,6 +28,7 @@ set -Eeuo pipefail
 [[ "${VPS_RUNTIME:-}" == "probe" && "${RESTORE_KEEP_STOPPED:-}" == "YES" ]]
 mkdir -m 700 "$RESTORE_SNAPSHOT_DIR"
 [[ -d "$RESTORE_SNAPSHOT_DIR" && ! -L "$RESTORE_SNAPSHOT_DIR" ]]
+[[ "$(basename "$RESTORE_SNAPSHOT_DIR")" =~ ^snapshot-[0-9]{8}T[0-9]{6}Z-[0-9]+$ ]]
 [[ "$(stat -c '%a' "$RESTORE_SNAPSHOT_DIR")" == "700" ]]
 printf 'snapshot\\n' >"$RESTORE_SNAPSHOT_DIR/pre-restore.dump"
 printf 'media\\n' >"$RESTORE_SNAPSHOT_DIR/pre-restore-media.tar.gz"
