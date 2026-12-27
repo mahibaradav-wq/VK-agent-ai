@@ -61,6 +61,7 @@ stamp="$(basename "${dumps[0]}" | sed -n 's/^polka-db-\([0-9]\{8\}T[0-9]\{6\}Z\)
   echo "Encrypted bundle contains an invalid backup timestamp." >&2
   exit 1
 }
+[[ -n "$stamp" ]] || { echo "Encrypted bundle contains an invalid backup timestamp." >&2; exit 1; }
 restore_manifest="$work/polka-$stamp.restore.sha256"
 awk -v db="${dumps[0]}" -v media="${media[0]}" '
   {
