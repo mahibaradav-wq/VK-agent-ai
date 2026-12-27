@@ -163,6 +163,7 @@ with tarfile.open(sys.argv[1], "w:gz") as archive:
         ("polka-db-20261227T010203Z.dump", b"db"),
         ("polka-media-20261227T010203Z.tar.gz", b"media"),
         ("polka-20261227T010203Z.sha256", b"manifest"),
+        ("polka-release-20261227T010203Z.txt", b"commit=" + b"a" * 40 + b"\nworktree=clean\nbackup_timestamp=20261227T010203Z\n"),
     ]:
         info = tarfile.TarInfo(name)
         info.size = len(payload)
