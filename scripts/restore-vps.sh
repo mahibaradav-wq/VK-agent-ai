@@ -86,7 +86,6 @@ else
   fi
 fi
 
-restore_ok=false
 snapshot_dir=""
 writers_stopped=false
 
@@ -156,8 +155,6 @@ if ! vps_verify_media_identifiers; then
   fail_restore "Restored database and media identifiers are inconsistent."
 fi
 
-restore_ok=true
-
 if [[ "${RESTORE_KEEP_STOPPED:-}" == "YES" ]]; then
   echo "Restore completed. Application and worker stay stopped until the matching image is started."
   echo "Pre-restore safety snapshot retained at: $snapshot_dir"
@@ -177,5 +174,4 @@ fi
 
 rm -rf -- "$snapshot_dir"
 snapshot_dir=""
-restore_ok=true
 echo "Restore completed and application/worker readiness verified. Verify login, media files, and queue state."
