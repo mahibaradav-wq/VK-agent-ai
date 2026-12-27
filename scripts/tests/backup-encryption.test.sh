@@ -55,6 +55,19 @@ echo "restore handoff accepted"
 EOF
 chmod +x "$work/fake-root/scripts/restore-vps.sh"
 mkdir -m 700 "$work/recovered"
+mkdir -m 700 "$work/config-only"
+BUNDLE_MANIFEST="$work/backups/polka-$stamp.bundle.sha256" ENCRYPTED_BACKUP="$bundle" \
+  AGE_IDENTITY="$work/identity.txt" RESTORE_CONFIG_OUTPUT="$work/config-only/.env.production" \
+  CONFIRM_RESTORE=YES RESTORE_CONFIG_ONLY=YES \
+  bash "$work/fake-root/scripts/restore-encrypted-backup.sh" >"$work/config-only.log"
+cmp "$work/.env.production" "$work/config-only/.env.production"
+[[ "$(stat -c '%a' "$work/config-only/.env.production")" == "600" ]]
+grep -q "Configuration-only recovery completed" "$work/config-only.log"
+if grep -q "restore handoff accepted" "$work/config-only.log"; then
+  echo "FAIL: configuration-only recovery reached database restore." >&2
+  exit 1
+fi
+
 BUNDLE_MANIFEST="$work/backups/polka-$stamp.bundle.sha256" ENCRYPTED_BACKUP="$bundle" \
   AGE_IDENTITY="$work/identity.txt" RESTORE_CONFIG_OUTPUT="$work/recovered/.env.production" \
   CONFIRM_RESTORE=YES RESTORE_CONFIRM=RESTORE \
