@@ -59,7 +59,12 @@ mkdir -m 700 "$work/config-only"
 BUNDLE_MANIFEST="$work/backups/polka-$stamp.bundle.sha256" ENCRYPTED_BACKUP="$bundle" \
   AGE_IDENTITY="$work/identity.txt" RESTORE_CONFIG_OUTPUT="$work/config-only/.env.production" \
   CONFIRM_RESTORE=YES RESTORE_CONFIG_ONLY=YES \
-  bash "$work/fake-root/scripts/restore-encrypted-backup.sh" >"$work/config-only.log"
+  bash "$work/fake-root/scripts/restore-encrypted-backup.sh" >"$work/config-only.log" 2>"$work/config-only.err" || {
+    cat "$work/config-only.log" >&2
+    cat "$work/config-only.err" >&2
+    exit 1
+  }
+echo "PASS configuration-only recovery command completed"
 cmp "$work/.env.production" "$work/config-only/.env.production"
 [[ "$(stat -c '%a' "$work/config-only/.env.production")" == "600" ]]
 grep -q "Configuration-only recovery completed" "$work/config-only.log"
