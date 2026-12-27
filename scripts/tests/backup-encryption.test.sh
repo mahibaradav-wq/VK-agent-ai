@@ -82,8 +82,9 @@ mkdir "$work/missing-env"
 cp "$work/unpacked/polka-db-$stamp.dump" "$work/missing-env/"
 cp "$work/unpacked/polka-media-$stamp.tar.gz" "$work/missing-env/"
 cp "$work/unpacked/.env.production" "$work/missing-env/"
+cp "$work/unpacked/polka-release-$stamp.txt" "$work/missing-env/"
 head -n 2 "$work/unpacked/polka-$stamp.sha256" >"$work/missing-env/polka-$stamp.sha256"
-tar -czf "$work/missing-env.tar.gz" -C "$work/missing-env" "polka-db-$stamp.dump" "polka-media-$stamp.tar.gz" ".env.production" "polka-$stamp.sha256"
+tar -czf "$work/missing-env.tar.gz" -C "$work/missing-env" "polka-db-$stamp.dump" "polka-media-$stamp.tar.gz" ".env.production" "polka-release-$stamp.txt" "polka-$stamp.sha256"
 age -r "$recipient" -o "$work/missing-env.age" "$work/missing-env.tar.gz"
 (cd "$work" && sha256sum missing-env.age >missing-env.sha256)
 if missing_env_output="$(BUNDLE_MANIFEST="$work/missing-env.sha256" ENCRYPTED_BACKUP="$work/missing-env.age" \
@@ -159,6 +160,7 @@ with tarfile.open(sys.argv[1], "w:gz") as archive:
         ("polka-db-20261227T010203Z.dump", b"db"),
         ("polka-media-20261227T010203Z.tar.gz", b"media"),
         ("polka-20261227T010203Z.sha256", b"manifest"),
+        ("polka-release-20261227T010203Z.txt", b"commit=" + b"a" * 40 + b"\\nworktree=clean\\nbackup_timestamp=20261227T010203Z\\n"),
     ]:
         info = tarfile.TarInfo(name)
         info.size = len(payload)
