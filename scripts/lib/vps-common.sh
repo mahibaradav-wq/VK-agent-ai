@@ -780,6 +780,10 @@ vps_internal_health() {
 
 vps_query() {
   local sql="$1"
+  if [[ "${PROBE_FAIL_MEDIA_KEYS_QUERY:-}" == "true" && "$sql" == *'FROM "MediaAsset"'* ]]; then
+    echo "Simulated media key query failure." >&2
+    return 1
+  fi
   if [[ "${VPS_RUNTIME:-compose}" == "probe" ]]; then
     vps_probe_exec psql -v ON_ERROR_STOP=1 -tAc "$sql"
     return
