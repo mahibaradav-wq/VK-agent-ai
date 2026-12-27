@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+cd "$ROOT"
+WORK="$(mktemp -d /tmp/polka-backup-rotate.XXXXXX)"
+trap 'rm -rf "$WORK"' EXIT
+BACKUP="$WORK/backups"
+mkdir -p "$BACKUP"
+chmod 700 "$BACKUP"
+
+make_set() {
+  local stamp="$1" db="$2" media="$3"
+  printf '%s\n' "$db" >"$BACKUP/polka-db-$stamp.dump"
+  printf '%s\n' "$media" >"$BACKUP/polka-media-$stamp.tar.gz"
+  (cd "$BACKUP" && sha256sum "polka-db-$stamp.dump" "polka-media-$stamp.tar.gz" >"polka-$stamp.sha256")
+}
+
+old="20260101T000000Z"
+middle="20260102T000000Z"
+newest="20260103T000000Z"
+corrupt="20260104T000000Z"
+incomplete="20260105T000000Z"
+make_set "$old" old-db old-media
+make_set "$middle" middle-db middle-media
+make_set "$newest" newest-db newest-media
+make_set "$corrupt" corrupt-db corrupt-media
+printf '%s\n' "tampered" >"$BACKUP/polka-media-$corrupt.tar.gz"
+printf '%s\n' "orphan" >"$BACKUP/polka-db-$incomplete.dump"
+
+bash scripts/backup-rotate.sh BACKUP_DIR="$BACKUP" KEEP_BACKUPS=2 >/dev/null 2>&1 && {
+  echo "FAIL: positional assignments unexpectedly accepted" >&2
+  exit 1
+} || true
+
+BACKUP_DIR="$BACKUP" KEEP_BACKUPS=2 bash scripts/backup-rotate.sh >/dev/null
+test -f "$BACKUP/polka-db-$old.dump"
+test -f "$BACKUP/polka-db-$middle.dump"
+test -f "$BACKUP/polka-db-$newest.dump"
+test -f "$BACKUP/polka-media-$corrupt.tar.gz"
+test -f "$BACKUP/polka-db-$incomplete.dump"
+
+BACKUP_DIR="$BACKUP" KEEP_BACKUPS=2 CONFIRM_ROTATE=YES bash scripts/backup-rotate.sh >/dev/null
+test ! -e "$BACKUP/polka-db-$old.dump"
+test ! -e "$BACKUP/polka-media-$old.tar.gz"
+test ! -e "$BACKUP/polka-$old.sha256"
+test -f "$BACKUP/polka-db-$middle.dump"
+test -f "$BACKUP/polka-db-$newest.dump"
+test -f "$BACKUP/polka-media-$corrupt.tar.gz"
+test -f "$BACKUP/polka-db-$incomplete.dump"
+
+if BACKUP_DIR="$BACKUP" KEEP_BACKUPS=0 bash scripts/backup-rotate.sh >/dev/null 2>&1; then
+  echo "FAIL: KEEP_BACKUPS=0 was accepted" >&2
+  exit 1
+fi
+
+echo "backup-rotate tests: PASS"
