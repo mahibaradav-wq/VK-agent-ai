@@ -772,7 +772,9 @@ vps_record_sha() {
 
 vps_internal_health() {
   if [[ "${VPS_RUNTIME:-compose}" == "probe" ]]; then
-    [[ -f "$PROBE_STATE_DIR/app.running" ]]
+    [[ "${PROBE_FAIL_INTERNAL_HEALTH:-false}" != "true" &&
+       -f "$PROBE_STATE_DIR/app.running" &&
+       -f "$PROBE_STATE_DIR/worker.running" ]]
     return
   fi
   vps_compose exec -T app node -e "fetch('http://127.0.0.1:3000/api/ready').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
