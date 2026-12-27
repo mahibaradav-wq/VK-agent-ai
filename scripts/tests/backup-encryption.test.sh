@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
-set -x
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
 command -v age >/dev/null 2>&1 || { echo "age is required for this test." >&2; exit 1; }
@@ -114,7 +113,7 @@ mkdir "$work/missing-env"
 cp "$work/unpacked/polka-db-$stamp.dump" "$work/missing-env/"
 cp "$work/unpacked/polka-media-$stamp.tar.gz" "$work/missing-env/"
 cp "$work/unpacked/.env.production" "$work/missing-env/"
-head -n 2 "$work/unpacked/polka-$stamp.sha256" >"$work/missing-env/polka-$stamp.sha256"
+grep -E "polka-(db-|media-|release-)" "$work/unpacked/polka-$stamp.sha256" >"$work/missing-env/polka-$stamp.sha256"
 tar -czf "$work/missing-env.tar.gz" -C "$work/missing-env" "polka-db-$stamp.dump" "polka-media-$stamp.tar.gz" ".env.production" "polka-$stamp.sha256"
 age -r "$recipient" -o "$work/missing-env.age" "$work/missing-env.tar.gz"
 (cd "$work" && sha256sum missing-env.age >missing-env.sha256)
