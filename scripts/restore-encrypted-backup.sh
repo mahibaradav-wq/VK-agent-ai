@@ -52,13 +52,13 @@ tar -xzf "$work/bundle.tar.gz" --no-same-owner --no-same-permissions -C "$work"
 mapfile -t dumps < <(find "$work" -maxdepth 1 -type f -name 'polka-db-*.dump' -printf '%f\n')
 mapfile -t media < <(find "$work" -maxdepth 1 -type f -name 'polka-media-*.tar.gz' -printf '%f\n')
 mapfile -t manifests < <(find "$work" -maxdepth 1 -type f -name 'polka-???????????????Z.sha256' -printf '%f\n')
-mapfile -t configs < <(find "$work" -maxdepth 1 -type f -name '.env.production' -printf '%f\\n')
-mapfile -t releases < <(find "$work" -maxdepth 1 -type f -name 'polka-release-???????????????Z.txt' -printf '%f\\n')
+mapfile -t configs < <(find "$work" -maxdepth 1 -type f -name '.env.production' -printf '%f\n')
+mapfile -t releases < <(find "$work" -maxdepth 1 -type f -name 'polka-release-???????????????Z.txt' -printf '%f\n')
 [[ ${#dumps[@]} -eq 1 && ${#media[@]} -eq 1 && ${#manifests[@]} -eq 1 && ${#configs[@]} -eq 1 && ${#releases[@]} -eq 1 ]] || {
   echo "Encrypted bundle must contain exactly one database dump, media archive, manifest, production env file and release metadata." >&2
   exit 1
 }
-if [[ "${dumps[0]}" =~ ^polka-db-([0-9]{8}T[0-9]{6}Z)\\.dump$ ]]; then
+if [[ "${dumps[0]}" =~ ^polka-db-([0-9]{8}T[0-9]{6}Z)\.dump$ ]]; then
   stamp="${BASH_REMATCH[1]}"
 else
   echo "Encrypted bundle contains an invalid backup timestamp." >&2
@@ -76,7 +76,7 @@ release_timestamp="$(sed -n 's/^backup_timestamp=//p' "$work/${releases[0]}")"
   exit 1
 }
 manifest_names="$(awk '{ separator = index($0, "  "); if (separator > 0) print substr($0, separator + 2) }' "$work/${manifests[0]}" | sort)"
-expected_names="$(printf '%s\\n' "${dumps[0]}" "${media[0]}" "${configs[0]}" "${releases[0]}" | sort)"
+expected_names="$(printf '%s\n' "${dumps[0]}" "${media[0]}" "${configs[0]}" "${releases[0]}" | sort)"
 [[ "$manifest_names" == "$expected_names" ]] || {
   echo "Internal checksum manifest must cover exactly the database, media, production config and release metadata files." >&2
   exit 1
