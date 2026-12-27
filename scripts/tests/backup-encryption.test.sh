@@ -7,12 +7,13 @@ work="$(mktemp -d /tmp/polka-age-test.XXXXXX)"
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/backups"
 chmod 700 "$work/backups"
-age-keygen -o "$work/identity.txt" 2>"$work/keygen.log"
-recipient="$(awk '/^# public key: / {print $4}' "$work/keygen.log")"
+age-keygen -o "$work/identity.txt" >"$work/keygen.log" 2>&1
+recipient="$(grep -Eo 'age1[0-9a-z]+' "$work/keygen.log" | head -n1)"
 [[ -n "$recipient" ]]
 stamp="20261227T010203Z"
 printf 'database fixture\n' >"$work/backups/polka-db-$stamp.dump"
-tar -czf "$work/backups/polka-media-$stamp.tar.gz" -C "$work" identity.txt
+printf 'media fixture\n' >"$work/media.txt"
+tar -czf "$work/backups/polka-media-$stamp.tar.gz" -C "$work" media.txt
 (cd "$work/backups" && sha256sum "polka-db-$stamp.dump" "polka-media-$stamp.tar.gz" >"polka-$stamp.sha256")
 printf 'AUTH_SECRET=test-only\n' >"$work/.env.production"
 BACKUP_DIR="$work/backups" BACKUP_AGE_RECIPIENT="$recipient" DB_BACKUP="$work/backups/polka-db-$stamp.dump" \
@@ -25,4 +26,5 @@ mkdir "$work/unpacked"
 age -d -i "$work/identity.txt" "$bundle" | tar -xz -C "$work/unpacked"
 cmp "$work/backups/polka-db-$stamp.dump" "$work/unpacked/polka-db-$stamp.dump"
 cmp "$work/.env.production" "$work/unpacked/.env.production"
+test ! -e "$work/unpacked/identity.txt"
 echo "backup-encryption tests: PASS"
