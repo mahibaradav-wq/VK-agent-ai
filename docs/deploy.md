@@ -24,6 +24,8 @@ Playwright 1.56 не ставит Chromium на `ubuntu-latest` (26.04), поэ�
 
 Полный отчёт аудита: [docs/personal-cabinet-audit.md](personal-cabinet-audit.md).
 
+Восстановление после полной потери VPS: [runbook аварийного восстановления](runbooks/disaster-recovery.md).
+
 ## Локально (разработка)
 
 ```bash
