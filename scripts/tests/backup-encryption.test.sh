@@ -143,4 +143,57 @@ fi
   exit 1
 }
 mv "$work/original.age" "$bundle"
+
+# A checksum-valid encrypted archive with a symlink member must be rejected before extraction.
+python3 - "$work/malicious.tar.gz" <<'PY'
+import io
+import sys
+import tarfile
+with tarfile.open(sys.argv[1], "w:gz") as archive:
+    link = tarfile.TarInfo(".env.production")
+    link.type = tarfile.SYMTYPE
+    link.linkname = "../../outside-env"
+    archive.addfile(link)
+    for name, payload in [
+        ("polka-db-20261227T010203Z.dump", b"db"),
+        ("polka-media-20261227T010203Z.tar.gz", b"media"),
+        ("polka-20261227T010203Z.sha256", b"manifest"),
+    ]:
+        info = tarfile.TarInfo(name)
+        info.size = len(payload)
+        archive.addfile(info, io.BytesIO(payload))
+PY
+mkdir "$work/malicious-bin"
+cat >"$work/malicious-bin/age" <<'EOF'
+#!/usr/bin/env bash
+set -Eeuo pipefail
+output=""
+while (($#)); do
+  if [[ "$1" == "-o" ]]; then
+    shift
+    output="$1"
+  fi
+  shift
+done
+[[ -n "$output" ]]
+cp "$MALICIOUS_TAR" "$output"
+EOF
+chmod +x "$work/malicious-bin/age"
+printf 'fixture identity\\n' >"$work/malicious-identity.txt"
+printf 'encrypted placeholder\\n' >"$work/malicious.age"
+(cd "$work" && sha256sum malicious.age >malicious.sha256)
+if malicious_output="$(PATH="$work/malicious-bin:$PATH" MALICIOUS_TAR="$work/malicious.tar.gz" \
+  BUNDLE_MANIFEST="$work/malicious.sha256" ENCRYPTED_BACKUP="$work/malicious.age" \
+  AGE_IDENTITY="$work/malicious-identity.txt" CONFIRM_RESTORE=YES RESTORE_VERIFY_ONLY=YES \
+  bash scripts/restore-encrypted-backup.sh 2>&1)"; then
+  echo "FAIL: encrypted restore accepted a symlink member." >&2
+  exit 1
+fi
+[[ "$malicious_output" == *"regular files only"* ]] || {
+  echo "FAIL: malicious bundle rejected for an unexpected reason." >&2
+  printf '%s\\n' "$malicious_output" >&2
+  exit 1
+}
+test ! -e "$work/outside-env"
+echo "PASS encrypted restore rejects symlink members before extraction"
 echo "backup-encryption tests: PASS"
