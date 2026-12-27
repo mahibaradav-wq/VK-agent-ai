@@ -678,6 +678,11 @@ assert_file_missing "--plan missing-ref did not create state dir" "$plan_state_d
 
 assert_ok "vps-rollback --plan A" bash scripts/vps-rollback.sh --plan A
 assert_ok "vps-rollback --plan B" bash scripts/vps-rollback.sh --plan B
+if grep -F 'rollback_snapshot_dir="$STATE_DIR/pre-rollback-$(date -u +%Y%m%dT%H%M%SZ)-$"' scripts/vps-rollback.sh >/dev/null; then
+  log_pass "rollback safety snapshot path has a process-unique suffix"
+else
+  log_fail "rollback safety snapshot path is not process-unique"
+fi
 
 # Isolated rollback apply: stub docker, temp git repo, no production volumes.
 ROLLBACK_ROOT="$WORK/rollback-app"
