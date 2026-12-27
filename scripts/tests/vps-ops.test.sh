@@ -386,10 +386,13 @@ manifest="$(ls -1t "$BACKUP"/polka-*.sha256 | head -n1)"
 echo "changed-after-backup" >"$MEDIA/photo.txt"
 vps_probe_exec psql -c 'CREATE TABLE IF NOT EXISTS vps_probe_marker(id int);' >/dev/null
 
-assert_ok "successful restore" \
-  "${common_probe[@]}" CONFIRM_RESTORE=YES RESTORE_CONFIRM=RESTORE \
+assert_ok "successful restore retains explicitly requested safety snapshot" \
+  "${common_probe[@]}" CONFIRM_RESTORE=YES RESTORE_CONFIRM=RESTORE RESTORE_SNAPSHOT_DIR="$WORK/success-snapshot" \
   DB_BACKUP="$dump" MEDIA_BACKUP="$media" BACKUP_MANIFEST="$manifest" \
   bash scripts/restore-vps.sh
+assert_ok "explicit pre-restore snapshot dump retained" test -s "$WORK/success-snapshot/pre-restore.dump"
+assert_ok "explicit pre-restore media snapshot retained" test -s "$WORK/success-snapshot/pre-restore-media.tar.gz"
+assert_ok "explicit pre-restore checksum manifest retained" test -s "$WORK/success-snapshot/pre-restore.sha256"
 
 if grep -q "cabinet-photo" "$MEDIA/photo.txt"; then
   log_pass "restore replaced media content"
@@ -406,6 +409,12 @@ if [[ -f "$STATE/app.running" && -f "$STATE/worker.running" ]]; then
 else
   log_fail "services not restarted after restore"
 fi
+
+assert_fail "existing requested snapshot path rejected before stopping writers" \
+  "${common_probe[@]}" CONFIRM_RESTORE=YES RESTORE_CONFIRM=RESTORE RESTORE_SNAPSHOT_DIR="$WORK/success-snapshot" \
+  DB_BACKUP="$dump" MEDIA_BACKUP="$media" BACKUP_MANIFEST="$manifest" bash scripts/restore-vps.sh
+assert_ok "app remains running after invalid snapshot path" test -f "$STATE/app.running"
+assert_ok "worker remains running after invalid snapshot path" test -f "$STATE/worker.running"
 
 # A safety snapshot must be checksum-verified before it can overwrite live state.
 vps_probe_exec psql -c 'CREATE TABLE IF NOT EXISTS vps_snapshot_guard(id int);' >/dev/null
