@@ -78,6 +78,7 @@ services:
       LOCAL_STORAGE_DIR: /app/data/media
       NODE_OPTIONS: --dns-result-order=ipv4first
       POLKA_REQUIRE_PROD_SECRETS: "true"
+      READY_REQUIRE_WORKER: "true"
     depends_on:
       postgres:
         condition: service_healthy
