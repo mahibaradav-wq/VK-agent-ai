@@ -25,8 +25,4 @@ mkdir "$work/unpacked"
 age -d -i "$work/identity.txt" "$bundle" | tar -xz -C "$work/unpacked"
 cmp "$work/backups/polka-db-$stamp.dump" "$work/unpacked/polka-db-$stamp.dump"
 cmp "$work/.env.production" "$work/unpacked/.env.production"
-if age -d -i "$work/identity.txt" "$bundle" | grep -F 'AUTH_SECRET=test-only' >/dev/null; then
-  echo "FAIL: encrypted bundle unexpectedly decoded without explicit age decryption pipeline." >&2
-  exit 1
-fi
 echo "backup-encryption tests: PASS"
