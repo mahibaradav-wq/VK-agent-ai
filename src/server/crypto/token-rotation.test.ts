@@ -136,9 +136,21 @@ describe("token encryption key rotation", () => {
     const interrupted = runRotation(fixture, { ROTATION_FAIL_AFTER_WRITES: "2" });
     expect(interrupted.status).not.toBe(0);
     expect(interrupted.stderr + interrupted.stdout).toMatch(/Simulated rotation interruption/);
-    expect(await prisma.tokenRotationBackup.count()).toBe(2);
+    expect(
+      await prisma.tokenRotationBackup.count({
+        where: {
+          OR: [
+            { tableName: "SocialAccount", rowId: fixture.social.id },
+            { tableName: "VkWatchCredential", rowId: fixture.watch.id },
+            { tableName: "ShopPartnerCredential", rowId: fixture.shop.id },
+            { tableName: "WorkspaceAiConnection", rowId: fixture.ai.id },
+            { tableName: "User", rowId: fixture.userId },
+          ],
+        },
+      }),
+    ).toBe(2);
 
-    const rollback = runRotation({ ROLLBACK_TOKEN_ROTATION: "YES" });
+    const rollback = runRotation(fixture, { ROLLBACK_TOKEN_ROTATION: "YES" });
     expect(rollback.status, rollback.stderr + rollback.stdout).toBe(0);
     await expectFixtureKey(fixture, oldKey);
   });
