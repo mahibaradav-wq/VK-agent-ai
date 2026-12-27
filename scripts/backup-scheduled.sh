@@ -34,6 +34,14 @@ trap on_error ERR
 
 BACKUP_DIR="$BACKUP_DIR" bash "$SCRIPT_DIR/backup-vps.sh"
 
+if [[ -n "${BACKUP_AGE_RECIPIENT:-}" ]]; then
+  manifest="$(ls -1t "$BACKUP_DIR"/polka-???????????????Z.sha256 | head -n1)"
+  stamp="${manifest##*/polka-}"
+  stamp="${stamp%.sha256}"
+  DB_BACKUP="$BACKUP_DIR/polka-db-$stamp.dump" MEDIA_BACKUP="$BACKUP_DIR/polka-media-$stamp.tar.gz" \
+    BACKUP_MANIFEST="$manifest" BACKUP_DIR="$BACKUP_DIR" bash "$SCRIPT_DIR/backup-encrypt.sh"
+fi
+
 manifest="$(ls -1t "$BACKUP_DIR"/polka-???????????????Z.sha256 | head -n1)"
 [[ -n "$manifest" && -f "$manifest" ]] || {
   echo "Backup finished without a checksum manifest." >&2
