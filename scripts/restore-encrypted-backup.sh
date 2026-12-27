@@ -112,6 +112,10 @@ echo "Production configuration exported securely to: $RESTORE_CONFIG_OUTPUT"
 echo "Recorded application commit: $release_sha (worktree: $release_worktree)."
 echo "Recover this exact commit before starting app/worker; do not run an unverified newer image."
 echo "Review the exported config; current AUTH_SECRET and TOKEN_ENCRYPTION_KEY must not be replaced blindly."
+if [[ "${RESTORE_CONFIG_ONLY:-NO}" == "YES" ]]; then
+  echo "Configuration-only recovery completed; database and media were not modified."
+  exit 0
+fi
 restore_manifest="$work/polka-$stamp.restore.sha256"
 awk -v db="${dumps[0]}" -v media="${media[0]}" '
   {
