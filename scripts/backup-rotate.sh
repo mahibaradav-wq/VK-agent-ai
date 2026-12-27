@@ -84,7 +84,7 @@ for stamp in "${valid_stamps[@]:0:drop_count}"; do
     echo "WARNING: incomplete encrypted bundle for $stamp; preserving it." >&2
   fi
 
-  quarantine_dir="$BACKUP_DIR/.rotate-$stamp-$"
+  quarantine_dir="$BACKUP_DIR/.rotate-$stamp-$$"
   mkdir -m 700 -- "$quarantine_dir"
   moved_files=()
   for source_file in "${files_to_rotate[@]}"; do
