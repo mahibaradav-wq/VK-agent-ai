@@ -48,10 +48,11 @@ release_sha="$(git -C "$ROOT_DIR" rev-parse --verify HEAD 2>/dev/null)" || {
   echo "Application Git revision has an invalid format." >&2
   exit 1
 }
-worktree_state="clean"
-if [[ -n "$(git -C "$ROOT_DIR" status --porcelain --untracked-files=no)" ]]; then
-  worktree_state="dirty"
+if [[ -n "$(git -C "$ROOT_DIR" status --porcelain --untracked-files=all)" ]]; then
+  echo "Application worktree is not clean; refusing a recovery bundle that cannot reproduce the recorded commit." >&2
+  exit 1
 fi
+worktree_state="clean"
 printf 'commit=%s\nworktree=%s\nbackup_timestamp=%s\n' "$release_sha" "$worktree_state" "$stamp" >"$release_file"
 cp "$BACKUP_MANIFEST" "$bundle_manifest"
 (cd "$(dirname "$ENV_FILE")" && sha256sum "$(basename "$ENV_FILE")") >>"$bundle_manifest"
