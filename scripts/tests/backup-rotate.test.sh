@@ -59,8 +59,9 @@ for stamp in 20251229T000000Z 20251230T000000Z; do
   (cd "$BAD_BUNDLE_BACKUP" && sha256sum "polka-db-$stamp.dump" "polka-media-$stamp.tar.gz" >"polka-$stamp.sha256")
 done
 printf 'corrupt encrypted bundle\n' >"$BAD_BUNDLE_BACKUP/polka-20251229T000000Z.bundle.tar.gz.age"
-printf 'incorrect-checksum  polka-20251229T000000Z.bundle.tar.gz.age\n' >"$BAD_BUNDLE_BACKUP/polka-20251229T000000Z.bundle.sha256"
-BACKUP_DIR="$BAD_BUNDLE_BACKUP" KEEP_BACKUPS=1 CONFIRM_ROTATE=YES bash scripts/backup-rotate.sh >/dev/null 2>&1
+printf '%064d  polka-20251229T000000Z.bundle.tar.gz.age\n' 0 >"$BAD_BUNDLE_BACKUP/polka-20251229T000000Z.bundle.sha256"
+bad_bundle_rotation_output="$(BACKUP_DIR="$BAD_BUNDLE_BACKUP" KEEP_BACKUPS=1 CONFIRM_ROTATE=YES bash scripts/backup-rotate.sh 2>&1)"
+[[ "$bad_bundle_rotation_output" == *"invalid encrypted bundle"* ]]
 test -f "$BAD_BUNDLE_BACKUP/polka-db-20251229T000000Z.dump"
 test -f "$BAD_BUNDLE_BACKUP/polka-media-20251229T000000Z.tar.gz"
 test -f "$BAD_BUNDLE_BACKUP/polka-20251229T000000Z.sha256"
