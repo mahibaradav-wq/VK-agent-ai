@@ -14,8 +14,8 @@ if [[ "${SCHEDULED_RESTORE_FIXTURE:-}" != "YES" ]]; then
   exit 0
 fi
 stamp="20261227T010203Z"
-printf 'database fixture\\n' >"$BACKUP_DIR/polka-db-$stamp.dump"
-printf 'media fixture\\n' >"$BACKUP_DIR/polka-media-$stamp.tar.gz"
+printf 'database fixture\n' >"$BACKUP_DIR/polka-db-$stamp.dump"
+printf 'media fixture\n' >"$BACKUP_DIR/polka-media-$stamp.tar.gz"
 (cd "$BACKUP_DIR" && sha256sum "polka-db-$stamp.dump" "polka-media-$stamp.tar.gz" >"polka-$stamp.sha256")
 EOF
 cat >"$WORK/scripts/backup-rotate.sh" <<'EOF'
@@ -34,9 +34,9 @@ snapshot_pid="${snapshot_name##*-}"
 [[ "$snapshot_pid" =~ ^[0-9]+$ ]] || { echo "Snapshot directory is not PID-unique: $snapshot_name" >&2; exit 1; }
 [[ "$(stat -c '%a' "$RESTORE_SNAPSHOT_DIR")" == "700" ]]
 echo "Scheduled restore fixture accepted snapshot $snapshot_name"
-printf 'snapshot\\n' >"$RESTORE_SNAPSHOT_DIR/pre-restore.dump"
-printf 'media\\n' >"$RESTORE_SNAPSHOT_DIR/pre-restore-media.tar.gz"
-printf 'checksums\\n' >"$RESTORE_SNAPSHOT_DIR/pre-restore.sha256"
+printf 'snapshot\n' >"$RESTORE_SNAPSHOT_DIR/pre-restore.dump"
+printf 'media\n' >"$RESTORE_SNAPSHOT_DIR/pre-restore-media.tar.gz"
+printf 'checksums\n' >"$RESTORE_SNAPSHOT_DIR/pre-restore.sha256"
 if [[ "${SCHEDULED_RESTORE_FAIL:-NO}" == "YES" ]]; then
   echo "simulated isolated restore failure" >&2
   exit 42
