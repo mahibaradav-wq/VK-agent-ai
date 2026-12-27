@@ -833,7 +833,7 @@ vps_snapshot_live_state() {
 
 vps_restore_live_snapshot() {
   local dest_dir="$1"
-  local manifest_names expected_names
+  local manifest_names expected_names file
 
   for file in pre-restore.dump pre-restore-media.tar.gz pre-restore.sha256; do
     [[ -f "$dest_dir/$file" && ! -L "$dest_dir/$file" && -s "$dest_dir/$file" ]] || {
@@ -843,7 +843,7 @@ vps_restore_live_snapshot() {
   done
 
   manifest_names="$(awk '{ separator = index($0, "  "); if (separator > 0) print substr($0, separator + 2) }' "$dest_dir/pre-restore.sha256" | sort)"
-  expected_names="$(printf '%s\\n' pre-restore.dump pre-restore-media.tar.gz | sort)"
+  expected_names="$(printf '%s\n' pre-restore.dump pre-restore-media.tar.gz | sort)"
   [[ "$manifest_names" == "$expected_names" ]] || {
     echo "Pre-restore safety snapshot manifest does not match its files." >&2
     return 1
