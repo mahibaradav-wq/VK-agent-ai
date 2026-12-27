@@ -426,7 +426,7 @@ if command -v age >/dev/null 2>&1 && command -v age-keygen >/dev/null 2>&1; then
   if [[ -z "$recovery_recipient" ]]; then
     log_fail "age recovery identity did not produce a recipient"
   else
-    printf 'AUTH_SECRET=probe-recovery-only\\nTOKEN_ENCRYPTION_KEY=probe-recovery-key\\n' >"$WORK/.env.production"
+    printf 'AUTH_SECRET=probe-recovery-only\nTOKEN_ENCRYPTION_KEY=probe-recovery-key\n' >"$WORK/.env.production"
     assert_ok "create encrypted recovery bundle" \
       env BACKUP_DIR="$encrypted_backup_dir" BACKUP_AGE_RECIPIENT="$recovery_recipient" \
       DB_BACKUP="$dump" MEDIA_BACKUP="$media" BACKUP_MANIFEST="$manifest" \
@@ -434,7 +434,7 @@ if command -v age >/dev/null 2>&1 && command -v age-keygen >/dev/null 2>&1; then
     encrypted_bundle="$encrypted_backup_dir/$(basename "$manifest" .sha256).bundle.tar.gz.age"
     encrypted_bundle_manifest="$encrypted_backup_dir/$(basename "$manifest" .sha256).bundle.sha256"
     vps_probe_exec psql -c 'CREATE TABLE IF NOT EXISTS encrypted_restore_guard(id int);' >/dev/null
-    printf 'tampered-after-encryption\\n' >"$MEDIA/photo.txt"
+    printf 'tampered-after-encryption\n' >"$MEDIA/photo.txt"
     assert_ok "full encrypted recovery restores database media and configuration" \
       "${common_probe[@]}" CONFIRM_RESTORE=YES RESTORE_CONFIRM=RESTORE \
       ENCRYPTED_BACKUP="$encrypted_bundle" BUNDLE_MANIFEST="$encrypted_bundle_manifest" \
