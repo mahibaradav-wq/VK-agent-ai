@@ -10,6 +10,8 @@ const auth = createAuthService(prisma, "http://localhost:3000");
 describe("token encryption key rotation", () => {
   const previousKey = process.env.TOKEN_ENCRYPTION_KEY;
   const previousDb = process.env.DATABASE_URL;
+  const oldKey = "old-token-encryption-key-material-32";
+  const newKey = "new-token-encryption-key-material-32";
 
   beforeAll(async () => {
     await prisma.$connect();
@@ -21,33 +23,66 @@ describe("token encryption key rotation", () => {
     await prisma.$disconnect();
   });
 
-  it("re-encrypts stored tokens on an isolated database and can roll back", async () => {
-    const oldKey = "old-token-encryption-key-material-32";
-    const newKey = "new-token-encryption-key-material-32";
-    process.env.TOKEN_ENCRYPTION_KEY = oldKey;
-    await prisma.socialAccount.deleteMany();
-    await prisma.vkWatchCredential.deleteMany();
-    await prisma.shopPartnerCredential.deleteMany();
-    await prisma.workspaceAiConnection.deleteMany();
-    await prisma.user.updateMany({ data: { totpSecretEncrypted: null } });
-    const email = `rotate.${Date.now()}@example.test`;
+  async function createFixture(label: string) {
+    const email = `rotate.${label}.${Date.now()}@example.test`;
     expect((await auth.register(email, "password123")).ok).toBe(true);
     const user = await prisma.user.findUniqueOrThrow({
       where: { email },
       include: { memberships: true },
     });
     const workspaceId = user.memberships[0]!.workspaceId;
-    const packed = encryptTokenWithMaterial("rotate-secret-token", oldKey);
-    const account = await prisma.socialAccount.create({
+    const project = await prisma.project.findFirstOrThrow({ where: { workspaceId } });
+    const secrets = {
+      social: `social-${label}`,
+      watch: `watch-${label}`,
+      shop: `shop-${label}`,
+      ai: `ai-${label}`,
+      totp: `totp-${label}`,
+    };
+    const social = await prisma.socialAccount.create({
       data: {
         workspaceId,
+        projectId: project.id,
         platform: "telegram",
-        displayName: "rotate",
-        encryptedToken: packed,
+        displayName: label,
+        encryptedToken: encryptTokenWithMaterial(secrets.social, oldKey),
       },
     });
+    const watch = await prisma.vkWatchCredential.create({
+      data: {
+        workspaceId,
+        projectId: project.id,
+        connectedById: user.id,
+        encryptedToken: encryptTokenWithMaterial(secrets.watch, oldKey),
+      },
+    });
+    const shop = await prisma.shopPartnerCredential.create({
+      data: {
+        workspaceId,
+        projectId: project.id,
+        connectedById: user.id,
+        shop: "ozon",
+        encryptedToken: encryptTokenWithMaterial(secrets.shop, oldKey),
+      },
+    });
+    const ai = await prisma.workspaceAiConnection.create({
+      data: {
+        workspaceId,
+        connectedById: user.id,
+        provider: `test-${label}`,
+        model: "test-model",
+        encryptedApiKey: encryptTokenWithMaterial(secrets.ai, oldKey),
+      },
+    });
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { totpSecretEncrypted: encryptTokenWithMaterial(secrets.totp, oldKey) },
+    });
+    return { userId: user.id, social, watch, shop, ai, secrets };
+  }
 
-    const rotate = spawnSync("npx", ["tsx", "scripts/rotate-token-encryption-key.ts"], {
+  function runRotation(extra: Record<string, string> = {}) {
+    return spawnSync("npx", ["tsx", "scripts/rotate-token-encryption-key.ts"], {
       encoding: "utf8",
       env: {
         ...process.env,
@@ -57,28 +92,47 @@ describe("token encryption key rotation", () => {
         CONFIRM_ROTATE_TOKEN_KEY: "YES",
         ISOLATED_ROTATION: "YES",
         POLKA_REQUIRE_PROD_SECRETS: "",
+        ...extra,
       },
     });
+  }
+
+  async function expectFixtureKey(fixture: Awaited<ReturnType<typeof createFixture>>, key: string) {
+    const [social, watch, shop, ai, user] = await Promise.all([
+      prisma.socialAccount.findUniqueOrThrow({ where: { id: fixture.social.id } }),
+      prisma.vkWatchCredential.findUniqueOrThrow({ where: { id: fixture.watch.id } }),
+      prisma.shopPartnerCredential.findUniqueOrThrow({ where: { id: fixture.shop.id } }),
+      prisma.workspaceAiConnection.findUniqueOrThrow({ where: { id: fixture.ai.id } }),
+      prisma.user.findUniqueOrThrow({ where: { id: fixture.userId } }),
+    ]);
+    expect(decryptTokenWithMaterial(social.encryptedToken!, key)).toBe(fixture.secrets.social);
+    expect(decryptTokenWithMaterial(watch.encryptedToken, key)).toBe(fixture.secrets.watch);
+    expect(decryptTokenWithMaterial(shop.encryptedToken, key)).toBe(fixture.secrets.shop);
+    expect(decryptTokenWithMaterial(ai.encryptedApiKey, key)).toBe(fixture.secrets.ai);
+    expect(decryptTokenWithMaterial(user.totpSecretEncrypted!, key)).toBe(fixture.secrets.totp);
+  }
+
+  it("re-encrypts and verifies all five supported models, then rolls all values back", async () => {
+    const fixture = await createFixture("all-models");
+    const rotate = runRotation();
     expect(rotate.status, rotate.stderr + rotate.stdout).toBe(0);
+    await expectFixtureKey(fixture, newKey);
 
-    const rotated = await prisma.socialAccount.findUniqueOrThrow({ where: { id: account.id } });
-    expect(decryptTokenWithMaterial(rotated.encryptedToken!, newKey)).toBe("rotate-secret-token");
-
-    const rollback = spawnSync("npx", ["tsx", "scripts/rotate-token-encryption-key.ts"], {
-      encoding: "utf8",
-      env: {
-        ...process.env,
-        DATABASE_URL: previousDb ?? process.env.DATABASE_URL,
-        TOKEN_ENCRYPTION_KEY: oldKey,
-        NEW_TOKEN_ENCRYPTION_KEY: newKey,
-        CONFIRM_ROTATE_TOKEN_KEY: "YES",
-        ISOLATED_ROTATION: "YES",
-        ROLLBACK_TOKEN_ROTATION: "YES",
-      },
-    });
+    const rollback = runRotation({ ROLLBACK_TOKEN_ROTATION: "YES" });
     expect(rollback.status, rollback.stderr + rollback.stdout).toBe(0);
-    const restored = await prisma.socialAccount.findUniqueOrThrow({ where: { id: account.id } });
-    expect(decryptTokenWithMaterial(restored.encryptedToken!, oldKey)).toBe("rotate-secret-token");
+    await expectFixtureKey(fixture, oldKey);
+  });
+
+  it("restores every written row after an interruption partway through rotation", async () => {
+    const fixture = await createFixture("partial");
+    const interrupted = runRotation({ ROTATION_FAIL_AFTER_WRITES: "2" });
+    expect(interrupted.status).not.toBe(0);
+    expect(interrupted.stderr + interrupted.stdout).toMatch(/Simulated rotation interruption/);
+    expect(await prisma.tokenRotationBackup.count()).toBe(2);
+
+    const rollback = runRotation({ ROLLBACK_TOKEN_ROTATION: "YES" });
+    expect(rollback.status, rollback.stderr + rollback.stdout).toBe(0);
+    await expectFixtureKey(fixture, oldKey);
   });
 
   it("refuses rotation against a non-local database URL", () => {
@@ -87,8 +141,8 @@ describe("token encryption key rotation", () => {
       env: {
         ...process.env,
         DATABASE_URL: "postgresql://polka:secret@db.example:5432/polka_social",
-        TOKEN_ENCRYPTION_KEY: "old-token-encryption-key-material-32",
-        NEW_TOKEN_ENCRYPTION_KEY: "new-token-encryption-key-material-32",
+        TOKEN_ENCRYPTION_KEY: oldKey,
+        NEW_TOKEN_ENCRYPTION_KEY: newKey,
         CONFIRM_ROTATE_TOKEN_KEY: "YES",
         ISOLATED_ROTATION: "YES",
       },
