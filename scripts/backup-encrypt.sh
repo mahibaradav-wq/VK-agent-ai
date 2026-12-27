@@ -52,7 +52,7 @@ worktree_state="clean"
 if [[ -n "$(git -C "$ROOT_DIR" status --porcelain --untracked-files=no)" ]]; then
   worktree_state="dirty"
 fi
-printf 'commit=%s\\nworktree=%s\\nbackup_timestamp=%s\\n' "$release_sha" "$worktree_state" "$stamp" >"$release_file"
+printf 'commit=%s\nworktree=%s\nbackup_timestamp=%s\n' "$release_sha" "$worktree_state" "$stamp" >"$release_file"
 cp "$BACKUP_MANIFEST" "$bundle_manifest"
 (cd "$(dirname "$ENV_FILE")" && sha256sum "$(basename "$ENV_FILE")") >>"$bundle_manifest"
 (cd "$work" && sha256sum "$(basename "$release_file")") >>"$bundle_manifest"
