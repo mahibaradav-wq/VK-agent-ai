@@ -37,6 +37,10 @@ echo "Scheduled restore fixture accepted snapshot $snapshot_name"
 printf 'snapshot\\n' >"$RESTORE_SNAPSHOT_DIR/pre-restore.dump"
 printf 'media\\n' >"$RESTORE_SNAPSHOT_DIR/pre-restore-media.tar.gz"
 printf 'checksums\\n' >"$RESTORE_SNAPSHOT_DIR/pre-restore.sha256"
+if [[ "${SCHEDULED_RESTORE_FAIL:-NO}" == "YES" ]]; then
+  echo "simulated isolated restore failure" >&2
+  exit 42
+fi
 EOF
 cat >"$WORK/scripts/incident-notify.sh" <<'EOF'
 #!/usr/bin/env bash
@@ -71,4 +75,14 @@ else
   cat "$WORK/restore-stderr" >&2 || true
   exit 1
 fi
+if SCHEDULED_RESTORE_FIXTURE=YES SCHEDULED_RESTORE_FAIL=YES VPS_RUNTIME=probe BACKUP_RESTORE_TEST=YES \
+  BACKUP_DIR="$WORK/backups" BACKUP_STATUS_FILE="$WORK/status-failed-restore" INCIDENT_LOG="$WORK/incidents-failed-restore.log" \
+  bash "$WORK/scripts/backup-scheduled.sh" >"$WORK/failed-restore-stdout" 2>"$WORK/failed-restore-stderr"; then
+  echo "FAIL: scheduled restore failure fixture unexpectedly succeeded." >&2
+  exit 1
+fi
+grep -q '^FAIL ' "$WORK/status-failed-restore"
+[[ ! -e "$WORK/backups/.restore-test-snapshots" ]]
+echo "PASS scheduled restore removes temporary snapshot after failure"
+
 echo "backup-scheduled tests: PASS"
