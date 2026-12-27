@@ -24,11 +24,14 @@ reset_state() {
 }
 
 vps_internal_health() {
-  local calls=0
-  [[ ! -s "$CALLS" ]] || read -r calls <"$CALLS"
+  local calls
+  calls="$(wc -l <"$CALLS" | tr -d ' ')"
   calls=$((calls + 1))
-  printf '%s\n' "$calls" >"$CALLS"
-  ((calls >= READY_ON))
+  printf '%s\n' "$calls" >>"$CALLS"
+  if ((calls >= READY_ON)); then
+    return 0
+  fi
+  return 1
 }
 
 sleep() {
