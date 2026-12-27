@@ -13,6 +13,7 @@ ENV_FILE="${ENV_FILE:-$ROOT_DIR/.env.production}"
 command -v age >/dev/null 2>&1 || { echo "age is required." >&2; exit 1; }
 command -v tar >/dev/null 2>&1 || { echo "tar is required." >&2; exit 1; }
 command -v sha256sum >/dev/null 2>&1 || { echo "sha256sum is required." >&2; exit 1; }
+command -v git >/dev/null 2>&1 || { echo "git is required to record the application revision." >&2; exit 1; }
 
 for file in "$DB_BACKUP" "$MEDIA_BACKUP" "$BACKUP_MANIFEST" "$ENV_FILE"; do
   [[ -f "$file" && ! -L "$file" && -s "$file" ]] || { echo "Required non-empty regular file missing." >&2; exit 1; }
@@ -38,12 +39,27 @@ trap 'rm -rf "$work"; [[ -z "$tmp" ]] || rm -f "$tmp"' EXIT
   sha256sum --check "$(basename "$BACKUP_MANIFEST")"
 )
 bundle_manifest="$work/polka-$stamp.sha256"
+release_file="$work/polka-release-$stamp.txt"
+release_sha="$(git -C "$ROOT_DIR" rev-parse --verify HEAD 2>/dev/null)" || {
+  echo "Could not determine the application Git revision; refusing an untraceable recovery bundle." >&2
+  exit 1
+}
+[[ "$release_sha" =~ ^[0-9a-f]{40,64}$ ]] || {
+  echo "Application Git revision has an invalid format." >&2
+  exit 1
+}
+worktree_state="clean"
+if [[ -n "$(git -C "$ROOT_DIR" status --porcelain --untracked-files=no)" ]]; then
+  worktree_state="dirty"
+fi
+printf 'commit=%s\\nworktree=%s\\nbackup_timestamp=%s\\n' "$release_sha" "$worktree_state" "$stamp" >"$release_file"
 cp "$BACKUP_MANIFEST" "$bundle_manifest"
 (cd "$(dirname "$ENV_FILE")" && sha256sum "$(basename "$ENV_FILE")") >>"$bundle_manifest"
+(cd "$work" && sha256sum "$(basename "$release_file")") >>"$bundle_manifest"
 tar -czf "$work/polka-$stamp.bundle.tar.gz" \
   -C "$(dirname "$DB_BACKUP")" "$(basename "$DB_BACKUP")" "$(basename "$MEDIA_BACKUP")" \
-  -C "$work" "$(basename "$bundle_manifest")" \
-  -C "$(dirname "$ENV_FILE")" "$(basename "$ENV_FILE")"
+  -C "$work" "$(basename "$bundle_manifest")" "$(basename "$release_file)" \
+  -C "$(dirname "$ENV_FILE")" "$(basename "$ENV_FILE")
 tar -tzf "$work/polka-$stamp.bundle.tar.gz" >/dev/null
 
 out="$BACKUP_DIR/polka-$stamp.bundle.tar.gz.age"
