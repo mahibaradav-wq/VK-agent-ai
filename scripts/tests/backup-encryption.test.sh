@@ -33,11 +33,16 @@ BUNDLE_MANIFEST="$work/backups/polka-$stamp.bundle.sha256" ENCRYPTED_BACKUP="$bu
 
 cp "$bundle" "$work/original.age"
 printf 'tamper' >>"$bundle"
-if BUNDLE_MANIFEST="$work/backups/polka-$stamp.bundle.sha256" ENCRYPTED_BACKUP="$bundle" \
+if tamper_output="$(BUNDLE_MANIFEST="$work/backups/polka-$stamp.bundle.sha256" ENCRYPTED_BACKUP="$bundle" \
   AGE_IDENTITY="$work/identity.txt" CONFIRM_RESTORE=YES RESTORE_VERIFY_ONLY=YES \
-  bash scripts/restore-encrypted-backup.sh >/dev/null 2>&1; then
+  bash scripts/restore-encrypted-backup.sh 2>&1)"; then
   echo "FAIL: tampered encrypted bundle was accepted." >&2
   exit 1
 fi
+[[ "$tamper_output" == *"FAILED"* ]] || {
+  echo "FAIL: tamper was rejected for an unexpected reason." >&2
+  printf '%s\n' "$tamper_output" >&2
+  exit 1
+}
 mv "$work/original.age" "$bundle"
 echo "backup-encryption tests: PASS"
