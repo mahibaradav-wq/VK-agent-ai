@@ -69,6 +69,21 @@ for stamp in "${valid_stamps[@]:0:drop_count}"; do
     continue
   fi
   rm -- "$db_file" "$media_file" "$manifest_file"
+
+  bundle_file="$BACKUP_DIR/polka-$stamp.bundle.tar.gz.age"
+  bundle_manifest="$BACKUP_DIR/polka-$stamp.bundle.sha256"
+  if [[ -f "$bundle_file" && ! -L "$bundle_file" && -s "$bundle_file" &&
+        -f "$bundle_manifest" && ! -L "$bundle_manifest" && -s "$bundle_manifest" ]]; then
+    bundle_names="$(awk '{ separator = index($0, "  "); if (separator > 0) print substr($0, separator + 2) }' "$bundle_manifest")"
+    if [[ "$bundle_names" == "$(basename "$bundle_file")" ]] &&
+       (cd "$BACKUP_DIR" && sha256sum --check --status "$(basename "$bundle_manifest")"); then
+      rm -- "$bundle_file" "$bundle_manifest"
+    else
+      echo "WARNING: invalid encrypted bundle for $stamp; preserving it." >&2
+    fi
+  elif [[ -e "$bundle_file" || -e "$bundle_manifest" ]]; then
+    echo "WARNING: incomplete encrypted bundle for $stamp; preserving it." >&2
+  fi
 done
 
 if [[ "${CONFIRM_ROTATE:-}" != "YES" ]]; then
