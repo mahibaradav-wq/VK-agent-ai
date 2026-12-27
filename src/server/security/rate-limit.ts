@@ -61,6 +61,16 @@ export async function consumeDistributedRateLimit(
 
   const resetAt = new Date(now + windowMs);
   try {
+    await prisma.$executeRaw`
+      DELETE FROM "RateLimitBucket"
+      WHERE "key" IN (
+        SELECT "key"
+        FROM "RateLimitBucket"
+        WHERE "resetAt" <= ${new Date(now)}
+        ORDER BY "resetAt" ASC
+        LIMIT 500
+      )
+    `;
     const rows = await prisma.$queryRaw<Array<{ count: number; resetAt: Date }>>`
       INSERT INTO "RateLimitBucket" ("key", "count", "resetAt")
       VALUES (${key}, 1, ${resetAt})
