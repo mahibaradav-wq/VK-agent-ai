@@ -57,11 +57,11 @@ fi
 
 failure_backup="$WORK/delete-failure"
 mkdir "$failure_backup"
-BACKUP="$BACKUP" make_set "20260106T000000Z" delete-failure-db delete-failure-media
+BACKUP="$BACKUP" make_set "20251231T000000Z" delete-failure-db delete-failure-media
 mkdir "$WORK/fake-rm"
 cat >"$WORK/fake-rm/rm" <<'EOF'
 #!/usr/bin/env bash
-if [[ "$3" == *"polka-media-20260106T000000Z.tar.gz" ]]; then
+if [[ "$3" == *"polka-media-20251231T000000Z.tar.gz" ]]; then
   /bin/rm -- "$2"
   exit 1
 fi
@@ -73,7 +73,7 @@ if PATH="$WORK/fake-rm:$PATH" BACKUP_DIR="$BACKUP" KEEP_BACKUPS=2 CONFIRM_ROTATE
   echo "FAIL: injected deletion failure was ignored." >&2
   exit 1
 fi
-test -f "$BACKUP/polka-20260106T000000Z.sha256"
-test -f "$BACKUP/polka-media-20260106T000000Z.tar.gz"
+test -f "$BACKUP/polka-20251231T000000Z.sha256"
+test -f "$BACKUP/polka-media-20251231T000000Z.tar.gz"
 
 echo "backup-rotate tests: PASS"
