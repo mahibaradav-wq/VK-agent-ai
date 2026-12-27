@@ -57,6 +57,24 @@ if [[ "${RESTORE_VERIFY_ONLY:-NO}" == "YES" ]]; then
 fi
 echo "Decrypted production configuration is available only in the private temporary directory."
 echo "Inspect and transfer it to the recovery host through a secure channel; it is not installed automatically."
+stamp="$(vps_backup_timestamp_from_name "${dumps[0]}")" || {
+  echo "Encrypted bundle contains an invalid backup timestamp." >&2
+  exit 1
+}
+restore_manifest="$work/polka-$stamp.restore.sha256"
+awk -v db="${dumps[0]}" -v media="${media[0]}" '
+  {
+    separator = index($0, "  ")
+    if (separator > 0) {
+      name = substr($0, separator + 2)
+      if (name == db || name == media) print
+    }
+  }
+' "$work/${manifests[0]}" >"$restore_manifest"
+[[ "$(wc -l <"$restore_manifest" | tr -d ' ')" == "2" ]] || {
+  echo "Could not create a database/media-only restore manifest." >&2
+  exit 1
+}
 CONFIRM_RESTORE=YES DB_BACKUP="$work/${dumps[0]}" MEDIA_BACKUP="$work/${media[0]}" \
-  BACKUP_MANIFEST="$work/${manifests[0]}" RESTORE_CONFIRM="${RESTORE_CONFIRM:-}" \
+  BACKUP_MANIFEST="$restore_manifest" RESTORE_CONFIRM="${RESTORE_CONFIRM:-}" \
   ENV_FILE="${ENV_FILE:-$ROOT_DIR/.env.production}" bash "$SCRIPT_DIR/restore-vps.sh"
