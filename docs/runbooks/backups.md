@@ -8,7 +8,7 @@ Production Compose хранит PostgreSQL в Docker-томе `postgres_data`, �
 - Медиатека: архив содержимого `/app/data/media`.
 - SHA-256: контрольные суммы обоих файлов.
 
-Файлы `.env.production`, секреты, сертификаты Caddy и конфигурация сервера в архив не входят. Секреты храните отдельно в защищённом хранилище.
+`.env.production` включается только в зашифрованный age bundle; в открытые DB/media архивы она не добавляется. Сертификаты Caddy и конфигурация сервера в backup bundle не входят. Закрытый age identity хранится отдельно.
 
 ## Создание копии на VPS
 
@@ -59,10 +59,10 @@ bash scripts/restore-vps.sh
 ## Хранение и периодичность
 
 - Держите минимум одну копию вне VPS: отказ диска или удаление сервера не должно уничтожить и резервную копию.
-- Для off-site шифрования задайте `BACKUP_AGE_RECIPIENT` (публичный ключ `age1...`). `backup-scheduled.sh` создаст единый `*.bundle.tar.gz.age`, включающий dump, media, checksum manifest и `.env.production`.
+- Для шифрования задайте `BACKUP_AGE_RECIPIENT` (публичный ключ `age1...`). `backup-scheduled.sh` создаст локальный `*.bundle.tar.gz.age`, включающий dump, media, checksum manifest и `.env.production`. Сам скрипт не отправляет файл во внешнее хранилище: после проверки копию необходимо передать за пределы VPS отдельным защищённым способом.
 - Закрытый age identity храните отдельно от VPS и резервной копии (offline или защищённый менеджер паролей). Не помещайте закрытый ключ в `.env.production`, Git или каталог backup.
 - `BACKUP_DELETE_PLAINTEXT=YES` удаляет локальные незашифрованные DB/media/manifest только после успешного создания encrypted bundle. По умолчанию исходники остаются для проверки.
-- Восстановление: `ENCRYPTED_BACKUP=/path/polka-<timestamp>.bundle.tar.gz.age AGE_IDENTITY=/secure/age-identity.txt CONFIRM_RESTORE=YES RESTORE_CONFIRM=RESTORE bash scripts/restore-encrypted-backup.sh`. Скрипт расшифрует bundle во временный каталог с правами 700 и проверит checksum. `.env.production` извлекается во временный каталог, но не устанавливается автоматически: перенесите её безопасно на recovery host и проверьте секреты/домены.
+- Проверка комплекта без изменения базы: `ENCRYPTED_BACKUP=/path/polka-<timestamp>.bundle.tar.gz.age BUNDLE_MANIFEST=/path/polka-<timestamp>.bundle.sha256 AGE_IDENTITY=/secure/age-identity.txt CONFIRM_RESTORE=YES RESTORE_VERIFY_ONLY=YES bash scripts/restore-encrypted-backup.sh`. Полное восстановление: `ENCRYPTED_BACKUP=/path/polka-<timestamp>.bundle.tar.gz.age BUNDLE_MANIFEST=/path/polka-<timestamp>.bundle.sha256 AGE_IDENTITY=/secure/age-identity.txt CONFIRM_RESTORE=YES RESTORE_CONFIRM=RESTORE bash scripts/restore-encrypted-backup.sh`. Скрипт расшифрует bundle во временный каталог с правами 700 и проверит checksum. `.env.production` извлекается во временный каталог, но не устанавливается автоматически: перенесите её безопасно на recovery host и проверьте секреты/домены.
 - Требуется установленный `age` (`apt install age`). Потерянный закрытый identity делает bundle невосстановимым.
 - Рекомендуемый стартовый режим: ежедневная копия и хранение последних 14 ежедневных копий, плюс отдельная копия перед обновлением приложения или миграциями.
 - Периодически выполняйте тестовое восстановление на отдельном сервере/стенде. Наличие dump-файла само по себе не доказывает, что восстановление работает.
