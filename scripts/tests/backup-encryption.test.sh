@@ -49,9 +49,10 @@ actual="$(awk '{ separator = index($0, "  "); if (separator > 0) print substr($0
 echo "restore handoff accepted"
 EOF
 chmod +x "$work/fake-root/scripts/restore-vps.sh"
-BUNDLE_MANIFEST="$work/backups/polka-$stamp.bundle.sha256" ENCRYPTED_BACKUP="$bundle" \
 mkdir -m 700 "$work/recovered"
-  AGE_IDENTITY="$work/identity.txt" CONFIRM_RESTORE=YES RESTORE_CONFIRM=RESTORE \
+BUNDLE_MANIFEST="$work/backups/polka-$stamp.bundle.sha256" ENCRYPTED_BACKUP="$bundle" \
+  AGE_IDENTITY="$work/identity.txt" RESTORE_CONFIG_OUTPUT="$work/recovered/.env.production" \
+  CONFIRM_RESTORE=YES RESTORE_CONFIRM=RESTORE \
   bash "$work/fake-root/scripts/restore-encrypted-backup.sh" >"$work/restore-handoff.log"
 test -s "$work/recovered/.env.production"
 cmp "$work/.env.production" "$work/recovered/.env.production"
