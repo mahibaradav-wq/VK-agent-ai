@@ -48,17 +48,45 @@ describe("auth rate limit", () => {
     expect(rateLimitStore({})).toBe("postgres");
   });
 
-  it("removes expired postgres buckets during rate limit checks", async () => {
+  it("cleans expired postgres buckets in bounded batches and uses the resetAt index", async () => {
     const previous = process.env.RATE_LIMIT_STORE;
     process.env.RATE_LIMIT_STORE = "postgres";
-    const key = `expired:${Date.now()}`;
+    const prefix = `expired-batch:${Date.now()}:`;
+    const now = Date.now();
     try {
-      await prisma.rateLimitBucket.create({
-        data: { key, count: 1, resetAt: new Date(Date.now() - 60_000) },
+      await prisma.rateLimitBucket.createMany({
+        data: Array.from({ length: 505 }, (_, index) => ({
+          key: `${prefix}${index}`,
+          count: 1,
+          resetAt: new Date(now - 60_000),
+        })),
       });
-      await consumeDistributedRateLimit(`active:${key}`, 2, 60_000, Date.now());
-      expect(await prisma.rateLimitBucket.findUnique({ where: { key } })).toBeNull();
+      await consumeDistributedRateLimit(`active:${prefix}`, 2, 60_000, now);
+      expect(await prisma.rateLimitBucket.count({ where: { key: { startsWith: prefix } } })).toBe(5);
+
+      const indexes = await prisma.$queryRaw<Array<{ indexname: string }>>`
+        SELECT indexname
+        FROM pg_indexes
+        WHERE schemaname = current_schema()
+          AND tablename = 'RateLimitBucket'
+          AND indexname = 'RateLimitBucket_resetAt_idx'
+      `;
+      expect(indexes.map((row) => row.indexname)).toContain("RateLimitBucket_resetAt_idx");
+
+      const plan = await prisma.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe("SET LOCAL enable_seqscan = off");
+        return tx.$queryRaw<Array<{ "QUERY PLAN": unknown }>>`
+          EXPLAIN (FORMAT JSON)
+          SELECT "key"
+          FROM "RateLimitBucket"
+          WHERE "resetAt" <= ${new Date(now)}
+          ORDER BY "resetAt" ASC
+          LIMIT 500
+        `;
+      });
+      expect(JSON.stringify(plan)).toContain("RateLimitBucket_resetAt_idx");
     } finally {
+      await prisma.rateLimitBucket.deleteMany({ where: { key: { startsWith: prefix } } });
       if (previous === undefined) delete process.env.RATE_LIMIT_STORE;
       else process.env.RATE_LIMIT_STORE = previous;
     }
