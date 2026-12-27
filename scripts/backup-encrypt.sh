@@ -20,6 +20,8 @@ done
 stamp="$(basename "$BACKUP_MANIFEST" | sed -n 's/^polka-\([0-9]\{8\}T[0-9]\{6\}Z\)\.sha256$/\1/p')"
 [[ -n "$stamp" ]] || { echo "Invalid backup manifest name." >&2; exit 1; }
 [[ "$(basename "$DB_BACKUP")" == "polka-db-$stamp.dump" && "$(basename "$MEDIA_BACKUP")" == "polka-media-$stamp.tar.gz" ]] || { echo "Backup files and manifest must share the same timestamp." >&2; exit 1; }
+backup_dir="$(realpath "$(dirname "$BACKUP_MANIFEST")")"
+[[ "$(realpath "$(dirname "$DB_BACKUP")")" == "$backup_dir" && "$(realpath "$(dirname "$MEDIA_BACKUP")")" == "$backup_dir" ]] || { echo "Database, media and manifest must share one directory." >&2; exit 1; }
 [[ "$(basename "$ENV_FILE")" == ".env.production" ]] || { echo "ENV_FILE must be named .env.production." >&2; exit 1; }
 manifest_names="$(awk '{ separator = index($0, "  "); if (separator > 0) print substr($0, separator + 2) }' "$BACKUP_MANIFEST" | sort)"
 expected_names="$(printf '%s\n%s\n' "polka-db-$stamp.dump" "polka-media-$stamp.tar.gz" | sort)"
@@ -28,19 +30,24 @@ tar -tzf "$MEDIA_BACKUP" >/dev/null
 mkdir -p "$BACKUP_DIR"
 chmod 700 "$BACKUP_DIR"
 work="$(mktemp -d "${TMPDIR:-/tmp}/polka-age.XXXXXX")"
-trap 'rm -rf "$work"' EXIT
+tmp=""
+trap 'rm -rf "$work"; [[ -z "$tmp" ]] || rm -f "$tmp"' EXIT
 
 (
-  cd "$(dirname "$BACKUP_MANIFEST")"
+  cd "$backup_dir"
   sha256sum --check "$(basename "$BACKUP_MANIFEST")"
 )
+bundle_manifest="$work/polka-$stamp.sha256"
+cp "$BACKUP_MANIFEST" "$bundle_manifest"
+(cd "$(dirname "$ENV_FILE")" && sha256sum "$(basename "$ENV_FILE")") >>"$bundle_manifest"
 tar -czf "$work/polka-$stamp.bundle.tar.gz" \
-  -C "$(dirname "$DB_BACKUP")" "$(basename "$DB_BACKUP")" "$(basename "$MEDIA_BACKUP")" "$(basename "$BACKUP_MANIFEST")" \
+  -C "$(dirname "$DB_BACKUP")" "$(basename "$DB_BACKUP")" "$(basename "$MEDIA_BACKUP")" \
+  -C "$work" "$(basename "$bundle_manifest")" \
   -C "$(dirname "$ENV_FILE")" "$(basename "$ENV_FILE")"
 tar -tzf "$work/polka-$stamp.bundle.tar.gz" >/dev/null
 
 out="$BACKUP_DIR/polka-$stamp.bundle.tar.gz.age"
-tmp="$out.tmp.$$"
+tmp="$out.tmp.$"
 age -r "$BACKUP_AGE_RECIPIENT" -o "$tmp" "$work/polka-$stamp.bundle.tar.gz"
 [[ -s "$tmp" ]] || { rm -f "$tmp"; echo "Encrypted bundle is empty." >&2; exit 1; }
 mv "$tmp" "$out"
