@@ -57,6 +57,23 @@ test -s "$work/recovered/.env.production"
 cmp "$work/.env.production" "$work/recovered/.env.production"
 [[ "$(stat -c '%a' "$work/recovered/.env.production")" == "600" ]]
 grep -q "Production configuration exported securely" "$work/restore-handoff.log"
+
+if missing_config_output="$(BUNDLE_MANIFEST="$work/backups/polka-$stamp.bundle.sha256" ENCRYPTED_BACKUP="$bundle" \
+  AGE_IDENTITY="$work/identity.txt" CONFIRM_RESTORE=YES RESTORE_CONFIRM=RESTORE \
+  bash "$work/fake-root/scripts/restore-encrypted-backup.sh" 2>&1)"; then
+  echo "FAIL: encrypted restore proceeded without an explicit config export path." >&2
+  exit 1
+fi
+[[ "$missing_config_output" == *"RESTORE_CONFIG_OUTPUT"* ]]
+mkdir -m 755 "$work/public-config"
+if public_config_output="$(BUNDLE_MANIFEST="$work/backups/polka-$stamp.bundle.sha256" ENCRYPTED_BACKUP="$bundle" \
+  AGE_IDENTITY="$work/identity.txt" RESTORE_CONFIG_OUTPUT="$work/public-config/.env.production" \
+  CONFIRM_RESTORE=YES RESTORE_CONFIRM=RESTORE bash "$work/fake-root/scripts/restore-encrypted-backup.sh" 2>&1)"; then
+  echo "FAIL: encrypted restore exported config into a non-private directory." >&2
+  exit 1
+fi
+[[ "$public_config_output" == *"must not grant group or other access"* ]]
+test ! -e "$work/public-config/.env.production"
 grep -q "restore handoff accepted" "$work/restore-handoff.log"
 
 mkdir "$work/missing-env"
