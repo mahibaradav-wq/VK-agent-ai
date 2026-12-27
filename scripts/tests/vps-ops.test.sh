@@ -407,6 +407,22 @@ else
   log_fail "services not restarted after restore"
 fi
 
+# A safety snapshot must be checksum-verified before it can overwrite live state.
+vps_probe_exec psql -c 'CREATE TABLE IF NOT EXISTS vps_snapshot_guard(id int);' >/dev/null
+snapshot_check="$WORK/snapshot-check"
+assert_ok "create pre-restore safety snapshot" vps_snapshot_live_state "$snapshot_check"
+printf '\n-- tampered snapshot\n' >>"$snapshot_check/pre-restore.dump"
+if vps_restore_live_snapshot "$snapshot_check" >/tmp/vps-ops-cmd.out 2>/tmp/vps-ops-cmd.err; then
+  log_fail "tampered safety snapshot was accepted"
+else
+  log_pass "tampered safety snapshot rejected"
+fi
+if vps_probe_exec psql -tAc "SELECT to_regclass('public.vps_snapshot_guard');" | grep -q vps_snapshot_guard; then
+  log_pass "snapshot checksum failure did not modify live database"
+else
+  log_fail "snapshot checksum failure modified live database"
+fi
+
 printf 'deadbeef  %s\ndeadbeef  %s\n' "$(basename "$dump")" "$(basename "$media")" >"$WORK/bogus.sha256"
 assert_fail "manifest not next to backup files" \
   "${common_probe[@]}" CONFIRM_RESTORE=YES RESTORE_CONFIRM=RESTORE \
