@@ -35,8 +35,8 @@ try:
     with tarfile.open(archive, "r:gz") as bundle:
         members = bundle.getmembers()
         names = [member.name for member in members]
-        if len(members) != 4:
-            raise ValueError("Encrypted bundle must contain exactly four files.")
+        if len(members) != 5:
+            raise ValueError("Encrypted bundle must contain exactly five files, including release metadata.")
         if len(set(names)) != len(names):
             raise ValueError("Encrypted bundle contains duplicate file names.")
         for member in members:
@@ -52,15 +52,33 @@ tar -xzf "$work/bundle.tar.gz" --no-same-owner --no-same-permissions -C "$work"
 mapfile -t dumps < <(find "$work" -maxdepth 1 -type f -name 'polka-db-*.dump' -printf '%f\n')
 mapfile -t media < <(find "$work" -maxdepth 1 -type f -name 'polka-media-*.tar.gz' -printf '%f\n')
 mapfile -t manifests < <(find "$work" -maxdepth 1 -type f -name 'polka-???????????????Z.sha256' -printf '%f\n')
-mapfile -t configs < <(find "$work" -maxdepth 1 -type f -name '.env.production' -printf '%f\n')
-[[ ${#dumps[@]} -eq 1 && ${#media[@]} -eq 1 && ${#manifests[@]} -eq 1 && ${#configs[@]} -eq 1 ]] || {
-  echo "Encrypted bundle must contain exactly one database dump, media archive, manifest and production env file." >&2
+mapfile -t configs < <(find "$work" -maxdepth 1 -type f -name '.env.production' -printf '%f\\n')
+mapfile -t releases < <(find "$work" -maxdepth 1 -type f -name 'polka-release-???????????????Z.txt' -printf '%f\\n')
+[[ ${#dumps[@]} -eq 1 && ${#media[@]} -eq 1 && ${#manifests[@]} -eq 1 && ${#configs[@]} -eq 1 && ${#releases[@]} -eq 1 ]] || {
+  echo "Encrypted bundle must contain exactly one database dump, media archive, manifest, production env file and release metadata." >&2
+  exit 1
+}
+if [[ "${dumps[0]}" =~ ^polka-db-([0-9]{8}T[0-9]{6}Z)\\.dump$ ]]; then
+  stamp="${BASH_REMATCH[1]}"
+else
+  echo "Encrypted bundle contains an invalid backup timestamp." >&2
+  exit 1
+fi
+[[ "${media[0]}" == "polka-media-$stamp.tar.gz" && "${manifests[0]}" == "polka-$stamp.sha256" && "${releases[0]}" == "polka-release-$stamp.txt" ]] || {
+  echo "Encrypted bundle entries do not share one backup timestamp." >&2
+  exit 1
+}
+release_sha="$(sed -n 's/^commit=//p' "$work/${releases[0]}")"
+release_worktree="$(sed -n 's/^worktree=//p' "$work/${releases[0]}")"
+release_timestamp="$(sed -n 's/^backup_timestamp=//p' "$work/${releases[0]}")"
+[[ "$release_sha" =~ ^[0-9a-f]{40,64}$ && "$release_worktree" =~ ^(clean|dirty)$ && "$release_timestamp" == "$stamp" ]] || {
+  echo "Encrypted bundle release metadata is invalid or does not match its backup timestamp." >&2
   exit 1
 }
 manifest_names="$(awk '{ separator = index($0, "  "); if (separator > 0) print substr($0, separator + 2) }' "$work/${manifests[0]}" | sort)"
-expected_names="$(printf '%s\n' "${dumps[0]}" "${media[0]}" "${configs[0]}" | sort)"
+expected_names="$(printf '%s\\n' "${dumps[0]}" "${media[0]}" "${configs[0]}" "${releases[0]}" | sort)"
 [[ "$manifest_names" == "$expected_names" ]] || {
-  echo "Internal checksum manifest must cover exactly the database, media and production config files." >&2
+  echo "Internal checksum manifest must cover exactly the database, media, production config and release metadata files." >&2
   exit 1
 }
 (
@@ -69,7 +87,8 @@ expected_names="$(printf '%s\n' "${dumps[0]}" "${media[0]}" "${configs[0]}" | so
 )
 chmod 600 "$work/${configs[0]}"
 if [[ "${RESTORE_VERIFY_ONLY:-NO}" == "YES" ]]; then
-  echo "Encrypted bundle, internal checksum manifest, database dump, media archive and config verified."
+  echo "Encrypted bundle, internal checksum manifest, database dump, media archive, config and release metadata verified."
+  echo "Application commit: $release_sha (worktree: $release_worktree)."
   exit 0
 fi
 : "${RESTORE_CONFIG_OUTPUT:?Set RESTORE_CONFIG_OUTPUT to a new path in a private directory (mode 700)}"
@@ -90,13 +109,9 @@ if ! ln -- "$config_tmp" "$RESTORE_CONFIG_OUTPUT"; then
 fi
 rm -f -- "$config_tmp"
 echo "Production configuration exported securely to: $RESTORE_CONFIG_OUTPUT"
-echo "Review it before installing; current AUTH_SECRET and TOKEN_ENCRYPTION_KEY must not be replaced blindly."
-if [[ "${dumps[0]}" =~ ^polka-db-([0-9]{8}T[0-9]{6}Z)\.dump$ ]]; then
-  stamp="${BASH_REMATCH[1]}"
-else
-  echo "Encrypted bundle contains an invalid backup timestamp." >&2
-  exit 1
-fi
+echo "Recorded application commit: $release_sha (worktree: $release_worktree)."
+echo "Recover this exact commit before starting app/worker; do not run an unverified newer image."
+echo "Review the exported config; current AUTH_SECRET and TOKEN_ENCRYPTION_KEY must not be replaced blindly."
 restore_manifest="$work/polka-$stamp.restore.sha256"
 awk -v db="${dumps[0]}" -v media="${media[0]}" '
   {
