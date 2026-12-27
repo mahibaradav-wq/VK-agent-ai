@@ -802,8 +802,8 @@ vps_wait_for_internal_health() {
     fi
   done
 
-  echo "Initial install did not become ready. The app or worker may be unavailable." >&2
-  echo "Leave services running for diagnosis; inspect docker compose ps and logs before retrying." >&2
+  echo "Application and worker did not become ready." >&2
+  echo "Inspect docker compose ps and logs before retrying." >&2
   return 1
 }
 
