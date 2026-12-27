@@ -47,7 +47,7 @@ tar -czf "$work/polka-$stamp.bundle.tar.gz" \
 tar -tzf "$work/polka-$stamp.bundle.tar.gz" >/dev/null
 
 out="$BACKUP_DIR/polka-$stamp.bundle.tar.gz.age"
-tmp="$out.tmp.$"
+tmp="${out}.tmp.${BASHPID}"
 age -r "$BACKUP_AGE_RECIPIENT" -o "$tmp" "$work/polka-$stamp.bundle.tar.gz"
 [[ -s "$tmp" ]] || { rm -f "$tmp"; echo "Encrypted bundle is empty." >&2; exit 1; }
 mv "$tmp" "$out"
