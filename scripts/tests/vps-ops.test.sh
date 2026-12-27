@@ -538,6 +538,18 @@ assert_fail "interrupt after db restore keeps writers stopped" \
   bash scripts/restore-vps.sh
 assert_file_missing "app not started after interrupted restore" "$STATE/app.running"
 
+vps_probe_exec psql -c 'CREATE TABLE IF NOT EXISTS vps_stop_guard(id int);' >/dev/null
+rm -f "$STATE/.stop-writers-called"
+assert_fail "failed writer-stop confirmation aborts safety rollback" \
+  "${common_probe[@]}" PROBE_FAIL_STOP_WRITERS_AFTER_FIRST=true RESTORE_INTERRUPT_STAGE=after-db \
+  CONFIRM_RESTORE=YES RESTORE_CONFIRM=RESTORE DB_BACKUP="$dump" MEDIA_BACKUP="$media" \
+  BACKUP_MANIFEST="$manifest" bash scripts/restore-vps.sh
+if vps_probe_exec psql -tAc "SELECT to_regclass('public.vps_stop_guard');" | grep -q vps_stop_guard; then
+  log_fail "safety rollback ran while writer stop could not be confirmed"
+else
+  log_pass "safety rollback did not run after writer-stop confirmation failed"
+fi
+
 assert_fail "scheduled backup refuses production cron install" \
   env INSTALL_PRODUCTION_CRON=YES bash scripts/backup-scheduled.sh
 assert_fail "incident hook refuses live email" \
