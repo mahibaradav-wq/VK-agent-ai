@@ -812,7 +812,10 @@ vps_verify_media_identifiers() {
     return 1
   fi
   local keys key media_root missing=0
-  keys="$(vps_query 'SELECT "storageKey" FROM "MediaAsset";' 2>/dev/null || true)"
+  if ! keys="$(vps_query 'SELECT "storageKey" FROM "MediaAsset";')"; then
+    echo "Could not read media storage keys from the restored database." >&2
+    return 1
+  fi
   if [[ "${VPS_RUNTIME:-compose}" == "probe" ]]; then
     media_root="${PROBE_MEDIA_DIR:?PROBE_MEDIA_DIR is required in probe mode}"
     while IFS= read -r key; do
@@ -834,7 +837,10 @@ vps_verify_media_identifiers() {
     fi
     test -d /app/data/media
   ' || return 1
-  keys="$(vps_query 'SELECT "storageKey" FROM "MediaAsset";' || true)"
+  if ! keys="$(vps_query 'SELECT "storageKey" FROM "MediaAsset";')"; then
+    echo "Could not read media storage keys from the restored database." >&2
+    return 1
+  fi
   while IFS= read -r key; do
     key="$(echo "$key" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
     [[ -z "$key" ]] && continue
