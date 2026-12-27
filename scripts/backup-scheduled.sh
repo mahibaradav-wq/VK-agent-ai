@@ -34,7 +34,7 @@ trap on_error ERR
 
 BACKUP_DIR="$BACKUP_DIR" bash "$SCRIPT_DIR/backup-vps.sh"
 
-mapfile -t manifests < <(find "$BACKUP_DIR" -maxdepth 1 -type f -name 'polka-???????????????Z.sha256' -printf '%f\\n' | sort -r)
+mapfile -t manifests < <(find "$BACKUP_DIR" -maxdepth 1 -type f -name 'polka-???????????????Z.sha256' -printf '%f\n' | sort -r)
 (("${#manifests[@]}" > 0)) || { echo "Backup finished without a checksum manifest." >&2; exit 1; }
 manifest="$BACKUP_DIR/${manifests[0]}"
 stamp="${manifests[0]#polka-}"
