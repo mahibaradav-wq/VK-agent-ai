@@ -59,7 +59,7 @@ cp "$BACKUP_MANIFEST" "$bundle_manifest"
 (cd "$work" && sha256sum "$(basename "$release_file")") >>"$bundle_manifest"
 tar -czf "$work/polka-$stamp.bundle.tar.gz" \
   -C "$(dirname "$DB_BACKUP")" "$(basename "$DB_BACKUP")" "$(basename "$MEDIA_BACKUP")" \
-  -C "$work" "$(basename "$bundle_manifest")" "$(basename "$release_file)" \
+  -C "$work" "$(basename "$bundle_manifest")" "$(basename "$release_file")" \
   -C "$(dirname "$ENV_FILE")" "$(basename "$ENV_FILE")"
 tar -tzf "$work/polka-$stamp.bundle.tar.gz" >/dev/null
 
