@@ -50,8 +50,13 @@ echo "restore handoff accepted"
 EOF
 chmod +x "$work/fake-root/scripts/restore-vps.sh"
 BUNDLE_MANIFEST="$work/backups/polka-$stamp.bundle.sha256" ENCRYPTED_BACKUP="$bundle" \
+mkdir -m 700 "$work/recovered"
   AGE_IDENTITY="$work/identity.txt" CONFIRM_RESTORE=YES RESTORE_CONFIRM=RESTORE \
   bash "$work/fake-root/scripts/restore-encrypted-backup.sh" >"$work/restore-handoff.log"
+test -s "$work/recovered/.env.production"
+cmp "$work/.env.production" "$work/recovered/.env.production"
+[[ "$(stat -c '%a' "$work/recovered/.env.production")" == "600" ]]
+grep -q "Production configuration exported securely" "$work/restore-handoff.log"
 grep -q "restore handoff accepted" "$work/restore-handoff.log"
 
 mkdir "$work/missing-env"
