@@ -157,6 +157,7 @@ async function rotate() {
     }
 
     const targets = await loadTargets(prisma);
+    let rotatedCount = 0;
     await prisma.tokenRotationBackup.deleteMany();
     for (const target of targets) {
       const packed = target.packed!;
@@ -175,6 +176,11 @@ async function rotate() {
         throw new Error(`Integrity check failed for ${target.tableName}:${target.id}`);
       }
       await writePacked(prisma, target, next);
+      rotatedCount += 1;
+      const failAfter = Number(process.env.ROTATION_FAIL_AFTER_WRITES ?? 0);
+      if (failAfter > 0 && rotatedCount >= failAfter) {
+        throw new Error(`Simulated rotation interruption after ${rotatedCount} writes.`);
+      }
     }
 
     process.env.TOKEN_ENCRYPTION_KEY = newKey;
