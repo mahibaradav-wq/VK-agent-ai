@@ -118,8 +118,8 @@ if link_failure_output="$(PATH="$work/failing-link-bin:$PATH" BUNDLE_MANIFEST="$
   echo "FAIL: injected config publication failure unexpectedly succeeded." >&2
   exit 1
 fi
-[[ "$link_failure_output" == *"link operation exit: 37"* ]]
-[[ "$link_failure_output" != *"destination appeared"* ]]
+[[ "$link_failure_output" == *"link operation exit: 37"* ]] || { echo "FAIL: unexpected link publication diagnostic:" >&2; printf "%s\\n" "$link_failure_output" >&2; exit 1; }
+[[ "$link_failure_output" != *"destination appeared"* ]] || { echo "FAIL: link error misclassified as destination conflict." >&2; exit 1; }
 [[ ! -e "$work/failing-link-output/.env.production" ]]
 [[ -z "$(find "$work/failing-link-output" -maxdepth 1 -name '.polka-env.*' -print -quit)" ]]
 echo "PASS config publication failure is classified and cleaned"
