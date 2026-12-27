@@ -762,14 +762,14 @@ mv "$ROLLBACK_ROOT/scripts/restore-vps.sh" "$ROLLBACK_ROOT/scripts/restore-vps.r
 cat >"$ROLLBACK_ROOT/scripts/restore-vps.sh" <<'EOF'
 #!/usr/bin/env bash
 set -Eeuo pipefail
-printf '%s\\n' "$RESTORE_SNAPSHOT_DIR" >>"$ROLLBACK_SNAPSHOT_LOG"
+printf '%s\n' "$RESTORE_SNAPSHOT_DIR" >>"$ROLLBACK_SNAPSHOT_LOG"
 exec bash "$(dirname "${BASH_SOURCE[0]}")/restore-vps.real.sh"
 EOF
 chmod +x "$ROLLBACK_ROOT/scripts/restore-vps.sh"
 cat >"$WORK/rollback-bin/date" <<'EOF'
 #!/usr/bin/env bash
 if [[ "$*" == "-u +%Y%m%dT%H%M%SZ" ]]; then
-  printf '20261228T010203Z\\n'
+  printf '20261228T010203Z\n'
 else
   exec /bin/date "$@"
 fi
