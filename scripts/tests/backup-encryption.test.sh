@@ -21,7 +21,7 @@ BACKUP_DIR="$work/backups" BACKUP_AGE_RECIPIENT="$recipient" DB_BACKUP="$work/ba
   ENV_FILE="$work/.env.production" bash scripts/backup-encrypt.sh
 bundle="$work/backups/polka-$stamp.bundle.tar.gz.age"
 test -s "$bundle"
-sha256sum --check "$work/backups/polka-$stamp.bundle.sha256"
+(cd "$work/backups" && sha256sum --check "polka-$stamp.bundle.sha256")
 mkdir "$work/unpacked"
 age -d -i "$work/identity.txt" "$bundle" | tar -xz -C "$work/unpacked"
 cmp "$work/backups/polka-db-$stamp.dump" "$work/unpacked/polka-db-$stamp.dump"
