@@ -55,8 +55,6 @@ if BACKUP_DIR="$BACKUP" KEEP_BACKUPS=0 bash scripts/backup-rotate.sh >/dev/null 
   exit 1
 fi
 
-failure_backup="$WORK/delete-failure"
-mkdir "$failure_backup"
 BACKUP="$BACKUP" make_set "20251231T000000Z" delete-failure-db delete-failure-media
 mkdir "$WORK/fake-rm"
 cat >"$WORK/fake-rm/rm" <<'EOF'
