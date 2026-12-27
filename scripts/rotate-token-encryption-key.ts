@@ -40,7 +40,33 @@ function refuseProduction() {
   }
 }
 
+type RotationScope = Record<string, string[]>;
+
+function testRotationScope(): RotationScope | null {
+  const raw = process.env.ROTATION_TEST_SCOPE;
+  if (!raw) return null;
+  if (process.env.NODE_ENV !== "test") {
+    throw new Error("ROTATION_TEST_SCOPE is allowed only when NODE_ENV=test.");
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error("ROTATION_TEST_SCOPE must be valid JSON.");
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("ROTATION_TEST_SCOPE must be an object of table names to row id arrays.");
+  }
+  for (const [table, ids] of Object.entries(parsed)) {
+    if (!Array.isArray(ids) || ids.some((id) => typeof id !== "string" || !id)) {
+      throw new Error(`Invalid ROTATION_TEST_SCOPE entry for ${table}.`);
+    }
+  }
+  return parsed as RotationScope;
+}
+
 async function loadTargets(prisma: PrismaClient): Promise<Target[]> {
+  const scope = testRotationScope();
   const [social, watch, shops, ai, users] = await Promise.all([
     prisma.socialAccount.findMany({ select: { id: true, encryptedToken: true } }),
     prisma.vkWatchCredential.findMany({ select: { id: true, encryptedToken: true } }),
@@ -48,7 +74,7 @@ async function loadTargets(prisma: PrismaClient): Promise<Target[]> {
     prisma.workspaceAiConnection.findMany({ select: { id: true, encryptedApiKey: true } }),
     prisma.user.findMany({ select: { id: true, totpSecretEncrypted: true } }),
   ]);
-  return [
+  const targets: Target[] = [
     ...social.map((row) => ({
       tableName: "SocialAccount",
       fieldName: "encryptedToken" as const,
@@ -80,6 +106,18 @@ async function loadTargets(prisma: PrismaClient): Promise<Target[]> {
       packed: row.totpSecretEncrypted,
     })),
   ].filter((row) => Boolean(row.packed));
+  if (!scope) return targets;
+  return targets.filter((target) => scope[target.tableName]?.includes(target.id));
+}
+
+function backupScopeWhere(targets: Target[]) {
+  return {
+    OR: targets.map((target) => ({
+      tableName: target.tableName,
+      rowId: target.id,
+      fieldName: target.fieldName,
+    })),
+  };
 }
 
 async function readPacked(prisma: PrismaClient, target: Target): Promise<string | null> {
@@ -136,7 +174,12 @@ async function rotate() {
   const rollback = process.env.ROLLBACK_TOKEN_ROTATION === "YES";
   try {
     if (rollback) {
-      const backups = await prisma.tokenRotationBackup.findMany();
+      const scope = testRotationScope();
+      const backups = await prisma.tokenRotationBackup.findMany(
+        scope
+          ? { where: { OR: Object.entries(scope).flatMap(([tableName, ids]) => ids.map((rowId) => ({ tableName, rowId }))) } }
+          : undefined,
+      );
       if (backups.length === 0) {
         throw new Error("No rotation backup rows to roll back.");
       }
@@ -158,7 +201,10 @@ async function rotate() {
 
     const targets = await loadTargets(prisma);
     let rotatedCount = 0;
-    await prisma.tokenRotationBackup.deleteMany();
+    const scopeWhere = backupScopeWhere(targets);
+    if (targets.length > 0) {
+      await prisma.tokenRotationBackup.deleteMany({ where: scopeWhere });
+    }
     for (const target of targets) {
       const packed = target.packed!;
       await prisma.tokenRotationBackup.create({
