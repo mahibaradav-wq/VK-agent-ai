@@ -21,7 +21,7 @@
 | Медиа | том `media_data` → `/app/data/media`, `STORAGE_DRIVER=local` |
 | Почта | не SMTP. Нужны `EMAIL_API_KEY`, `EMAIL_API_URL`, `EMAIL_FROM`. Без них письма verify/reset не уходят. `AUTH_DEV_MAILBOX` на публичном сайте запрещён |
 | Регистрация | публичная закрыта, пока нет `AUTH_ALLOW_PUBLIC_REGISTRATION=true`. Первый владелец на пустой БД проходит |
-| Миграции | 25 штук, только `scripts/vps-migrate.sh`. Контейнер app migrate не запускает |
+| Миграции | 26 каталогов миграций, только `scripts/vps-migrate.sh`. Контейнер app migrate не запускает |
 | Backup | `scripts/backup-vps.sh`: dump + media + SHA-256. Секреты в архив не входят |
 | Restore | `CONFIRM_RESTORE=YES` и ввод `RESTORE` / `RESTORE_CONFIRM=RESTORE` |
 | Health | `GET /api/health` → `{ok, db, storage}` |
