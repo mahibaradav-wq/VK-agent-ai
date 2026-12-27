@@ -27,6 +27,57 @@ age -d -i "$work/identity.txt" "$bundle" | tar -xz -C "$work/unpacked"
 cmp "$work/backups/polka-db-$stamp.dump" "$work/unpacked/polka-db-$stamp.dump"
 cmp "$work/.env.production" "$work/unpacked/.env.production"
 test ! -e "$work/unpacked/identity.txt"
+grep -q '  .env.production"$work/backups/polka-$stamp.bundle.sha256" ENCRYPTED_BACKUP="$bundle" \
+  AGE_IDENTITY="$work/identity.txt" CONFIRM_RESTORE=YES RESTORE_VERIFY_ONLY=YES \
+  bash scripts/restore-encrypted-backup.sh
+
+cp "$bundle" "$work/original.age"
+printf 'tamper' >>"$bundle"
+if tamper_output="$(BUNDLE_MANIFEST="$work/backups/polka-$stamp.bundle.sha256" ENCRYPTED_BACKUP="$bundle" \
+  AGE_IDENTITY="$work/identity.txt" CONFIRM_RESTORE=YES RESTORE_VERIFY_ONLY=YES \
+  bash scripts/restore-encrypted-backup.sh 2>&1)"; then
+  echo "FAIL: tampered encrypted bundle was accepted." >&2
+  exit 1
+fi
+[[ "$tamper_output" == *"polka-$stamp.bundle.tar.gz.age: FAILED"* ]] || {
+  echo "FAIL: tamper was rejected for an unexpected reason." >&2
+  printf '%s\n' "$tamper_output" >&2
+  exit 1
+}
+mv "$work/original.age" "$bundle"
+echo "backup-encryption tests: PASS"
+ "$work/unpacked/polka-$stamp.sha256"
+
+mkdir "$work/other"
+cp "$work/backups/polka-db-$stamp.dump" "$work/other/polka-db-$stamp.dump"
+if path_output="$(BACKUP_DIR="$work/backups" BACKUP_AGE_RECIPIENT="$recipient" DB_BACKUP="$work/other/polka-db-$stamp.dump" \
+  MEDIA_BACKUP="$work/backups/polka-media-$stamp.tar.gz" BACKUP_MANIFEST="$work/backups/polka-$stamp.sha256" \
+  ENV_FILE="$work/.env.production" bash scripts/backup-encrypt.sh 2>&1)"; then
+  echo "FAIL: backup encryption accepted a database file outside the manifest directory." >&2
+  exit 1
+fi
+[[ "$path_output" == *"must share one directory"* ]]
+
+fakebin="$work/fakebin"
+mkdir "$fakebin"
+cat >"$fakebin/age" <<'EOF'
+#!/usr/bin/env bash
+printf 'partial encrypted output' >"$4"
+exit 1
+EOF
+chmod +x "$fakebin/age"
+if PATH="$fakebin:$PATH" BACKUP_DIR="$work/backups" BACKUP_AGE_RECIPIENT="$recipient" \
+  DB_BACKUP="$work/backups/polka-db-$stamp.dump" MEDIA_BACKUP="$work/backups/polka-media-$stamp.tar.gz" \
+  BACKUP_MANIFEST="$work/backups/polka-$stamp.sha256" ENV_FILE="$work/.env.production" \
+  bash scripts/backup-encrypt.sh >/dev/null 2>&1; then
+  echo "FAIL: injected age failure was accepted." >&2
+  exit 1
+fi
+if compgen -G "$work/backups/*.tmp.*" >/dev/null; then
+  echo "FAIL: partial encrypted temporary file was not cleaned." >&2
+  exit 1
+fi
+
 BUNDLE_MANIFEST="$work/backups/polka-$stamp.bundle.sha256" ENCRYPTED_BACKUP="$bundle" \
   AGE_IDENTITY="$work/identity.txt" CONFIRM_RESTORE=YES RESTORE_VERIFY_ONLY=YES \
   bash scripts/restore-encrypted-backup.sh
