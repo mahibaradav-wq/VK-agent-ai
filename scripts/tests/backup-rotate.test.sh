@@ -55,14 +55,16 @@ if BACKUP_DIR="$BACKUP" KEEP_BACKUPS=0 bash scripts/backup-rotate.sh >/dev/null 
   exit 1
 fi
 
-BACKUP="$BACKUP" make_set "20251231T000000Z" delete-failure-db delete-failure-media
+make_set "20251231T000000Z" delete-failure-db delete-failure-media
 mkdir "$WORK/fake-rm"
 cat >"$WORK/fake-rm/rm" <<'EOF'
 #!/usr/bin/env bash
-if [[ "$3" == *"polka-media-20251231T000000Z.tar.gz" ]]; then
-  /bin/rm -- "$2"
-  exit 1
-fi
+for argument in "$@"; do
+  if [[ "$argument" == */.rotate-20251231T000000Z-* ]]; then
+    echo "simulated quarantine deletion failure" >&2
+    exit 1
+  fi
+done
 exec /bin/rm "$@"
 EOF
 chmod +x "$WORK/fake-rm/rm"
@@ -71,7 +73,12 @@ if PATH="$WORK/fake-rm:$PATH" BACKUP_DIR="$BACKUP" KEEP_BACKUPS=2 CONFIRM_ROTATE
   echo "FAIL: injected deletion failure was ignored." >&2
   exit 1
 fi
-test -f "$BACKUP/polka-20251231T000000Z.sha256"
-test -f "$BACKUP/polka-media-20251231T000000Z.tar.gz"
+test ! -e "$BACKUP/polka-20251231T000000Z.sha256"
+test ! -e "$BACKUP/polka-media-20251231T000000Z.tar.gz"
+quarantine="$(find "$BACKUP" -maxdepth 1 -type d -name '.rotate-20251231T000000Z-*' -print -quit)"
+test -n "$quarantine"
+test -f "$quarantine/polka-db-20251231T000000Z.dump"
+test -f "$quarantine/polka-media-20251231T000000Z.tar.gz"
+test -f "$quarantine/polka-20251231T000000Z.sha256"
 
 echo "backup-rotate tests: PASS"
