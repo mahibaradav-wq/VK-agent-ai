@@ -45,7 +45,7 @@ done
 
 # Refuse FIRST_INSTALL when the volume already has Prisma migrations (re-run would skip backup gate).
 if docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" exec -T postgres \
-  sh -lc 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -tAc "SELECT 1 FROM public._prisma_migrations LIMIT 1;"' 2>/dev/null | grep -q 1; then
+  sh -lc 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -tAc "SELECT 1 FROM \"_prisma_migrations\" LIMIT 1;"' 2>/dev/null | grep -q 1; then
   echo "База уже содержит миграции Prisma. scripts/vps-up.sh только для первой установки." >&2
   echo "Для обновления: bash scripts/vps-pull.sh --plan, затем --apply (с backup)." >&2
   exit 1
