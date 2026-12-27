@@ -40,6 +40,12 @@ mapfile -t configs < <(find "$work" -maxdepth 1 -type f -name '.env.production' 
   echo "Encrypted bundle must contain exactly one database dump, media archive, manifest and production env file." >&2
   exit 1
 }
+manifest_names="$(awk '{ separator = index($0, "  "); if (separator > 0) print substr($0, separator + 2) }' "$work/${manifests[0]}" | sort)"
+expected_names="$(printf '%s\\n' "${dumps[0]}" "${media[0]}" "${configs[0]}" | sort)"
+[[ "$manifest_names" == "$expected_names" ]] || {
+  echo "Internal checksum manifest must cover exactly the database, media and production config files." >&2
+  exit 1
+}
 (
   cd "$work"
   sha256sum --check "${manifests[0]}"
