@@ -88,12 +88,30 @@ fi
 
 snapshot_dir=""
 writers_stopped=false
+requested_snapshot_dir=""
+
+if [[ -n "${RESTORE_SNAPSHOT_DIR:-}" ]]; then
+  requested_snapshot_dir="$RESTORE_SNAPSHOT_DIR"
+  snapshot_parent="$(dirname "$requested_snapshot_dir")"
+  [[ ! -e "$requested_snapshot_dir" && ! -L "$requested_snapshot_dir" ]] || {
+    echo "Requested safety snapshot path already exists." >&2
+    exit 1
+  }
+  [[ -d "$snapshot_parent" && ! -L "$snapshot_parent" && -w "$snapshot_parent" ]] || {
+    echo "Requested safety snapshot parent must be an existing writable non-symlink directory." >&2
+    exit 1
+  }
+  requested_snapshot_dir="$(realpath "$snapshot_parent")/$(basename "$requested_snapshot_dir")"
+fi
 
 fail_restore() {
   local reason="$1"
   echo "$reason" >&2
   if [[ "$writers_stopped" == true ]]; then
-    vps_stop_writers || echo "Could not confirm app and worker are stopped." >&2
+    vps_stop_writers || {
+      echo "Could not confirm app and worker are stopped; refusing to restore the safety snapshot while writers may be active." >&2
+      exit 1
+    }
   fi
   if [[ -n "$snapshot_dir" && -f "$snapshot_dir/pre-restore.dump" ]]; then
     echo "Restoring the pre-restore snapshot and keeping writers stopped." >&2
@@ -110,12 +128,11 @@ if [[ "${RESTORE_INTERRUPT_STAGE:-}" == "before-snapshot" ]]; then
   fail_restore "Restore interrupted before snapshot."
 fi
 
-if [[ -n "${RESTORE_SNAPSHOT_DIR:-}" ]]; then
-  [[ ! -e "$RESTORE_SNAPSHOT_DIR" && ! -L "$RESTORE_SNAPSHOT_DIR" ]] || fail_restore "Requested safety snapshot path already exists."
-  if ! mkdir -m 700 -- "$RESTORE_SNAPSHOT_DIR"; then
+if [[ -n "$requested_snapshot_dir" ]]; then
+  if ! mkdir -m 700 -- "$requested_snapshot_dir"; then
     fail_restore "Could not create the requested pre-restore safety snapshot directory."
   fi
-  snapshot_dir="$(realpath "$RESTORE_SNAPSHOT_DIR")"
+  snapshot_dir="$(realpath "$requested_snapshot_dir")"
 else
   snapshot_dir="$(mktemp -d "${TMPDIR:-/tmp}/polka-pre-restore.XXXXXX")"
 fi
@@ -174,6 +191,10 @@ if ! vps_wait_for_internal_health; then
   fail_restore "Restored application and worker did not become ready."
 fi
 
-rm -rf -- "$snapshot_dir"
-snapshot_dir=""
+if [[ -z "$requested_snapshot_dir" ]]; then
+  rm -rf -- "$snapshot_dir"
+  snapshot_dir=""
+else
+  echo "Requested pre-restore safety snapshot retained at: $snapshot_dir"
+fi
 echo "Restore completed and application/worker readiness verified. Verify login, media files, and queue state."
