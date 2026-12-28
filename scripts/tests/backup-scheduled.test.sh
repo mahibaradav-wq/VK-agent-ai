@@ -91,10 +91,10 @@ echo "PASS scheduled restore preserves its safety snapshot after failure"
 
 # A successful restore followed by a failed final status write is still a failed
 # scheduled run: keep this run's snapshot available for recovery.
+rm -rf -- "$WORK/backups/.restore-test-snapshots"
 mkdir -p "$WORK/status-write-failure"
-STATUS_FAILURE_BACKUP="$WORK/backups-status-write-failure"
 if SCHEDULED_RESTORE_FIXTURE=YES VPS_RUNTIME=probe BACKUP_RESTORE_TEST=YES \
-  BACKUP_DIR="$STATUS_FAILURE_BACKUP" BACKUP_STATUS_FILE="$WORK/status-write-failure" INCIDENT_LOG="$WORK/incidents-status-failure.log" \
+  BACKUP_DIR="$WORK/backups" BACKUP_STATUS_FILE="$WORK/status-write-failure" INCIDENT_LOG="$WORK/incidents-status-failure.log" \
   bash "$WORK/scripts/backup-scheduled.sh" >"$WORK/status-failure-stdout" 2>"$WORK/status-failure-stderr"; then
   echo "FAIL: scheduled backup succeeded despite a failed final status write." >&2
   exit 1
@@ -102,6 +102,7 @@ fi
 grep -q "Scheduled restore fixture accepted snapshot" "$WORK/status-failure-stdout" || {
   echo "FAIL: restore did not complete before the injected status-write failure." >&2
   cat "$WORK/status-failure-stdout" >&2 || true
+  cat "$WORK/status-failure-stderr" >&2 || true
   exit 1
 }
 grep -Fq "$WORK/status-write-failure" "$WORK/status-failure-stderr" && grep -Fq "Is a directory" "$WORK/status-failure-stderr" || {
@@ -109,7 +110,7 @@ grep -Fq "$WORK/status-write-failure" "$WORK/status-failure-stderr" && grep -Fq 
   cat "$WORK/status-failure-stderr" >&2 || true
   exit 1
 }
-status_failure_snapshot="$(find "$STATUS_FAILURE_BACKUP/.restore-test-snapshots" -mindepth 1 -maxdepth 1 -type d -name 'snapshot-*' -print -quit)"
+status_failure_snapshot="$(find "$WORK/backups/.restore-test-snapshots" -mindepth 1 -maxdepth 1 -type d -name 'snapshot-*' -print -quit)"
 [[ -n "$status_failure_snapshot" && -d "$status_failure_snapshot" && ! -L "$status_failure_snapshot" ]]
 [[ -s "$status_failure_snapshot/pre-restore.dump" ]]
 [[ -s "$status_failure_snapshot/pre-restore-media.tar.gz" ]]
