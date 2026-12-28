@@ -107,7 +107,7 @@ assert_ok "media storage key accepts generated workspace/project/UUID key" \
   vps_validate_media_storage_key "cworkspace123/cproject456/550e8400-e29b-41d4-a716-446655440000"
 assert_fail "media storage key rejects traversal segments" \
   vps_validate_media_storage_key "cworkspace123/cproject456/../../outside"
-MEDIA_KEY_PWNED="/tmp/polka-restore-pwned-$"
+MEDIA_KEY_PWNED="/tmp/polka-restore-pwned-$$"
 assert_fail "media storage key rejects shell metacharacters" \
   vps_validate_media_storage_key "cworkspace123/cproject456/\$(touch $MEDIA_KEY_PWNED)"
 assert_file_missing "media key validation did not execute shell payload" "$MEDIA_KEY_PWNED"
