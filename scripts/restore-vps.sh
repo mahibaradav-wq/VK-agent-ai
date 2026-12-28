@@ -21,7 +21,7 @@ fi
 : "${MEDIA_BACKUP:?Set MEDIA_BACKUP to the media archive}"
 : "${BACKUP_MANIFEST:?Set BACKUP_MANIFEST to the matching .sha256 file}"
 
-vps_require_cmd tar sha256sum realpath || exit 1
+vps_require_cmd tar sha256sum realpath python3 || exit 1
 if [[ "$VPS_RUNTIME" == "probe" ]]; then
   vps_require_cmd pg_restore pg_isready psql || exit 1
   : "${PROBE_PGHOST:?Set PROBE_PGHOST for isolated restore tests}"
@@ -68,6 +68,7 @@ fi
   sha256sum --check "$(basename "$BACKUP_MANIFEST")"
 )
 tar -tzf "$MEDIA_BACKUP" >/dev/null
+vps_validate_media_archive "$MEDIA_BACKUP"
 vps_list_dump "$DB_BACKUP"
 
 echo "This will replace the current PostgreSQL database and media files."
