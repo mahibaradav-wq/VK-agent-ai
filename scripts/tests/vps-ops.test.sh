@@ -103,6 +103,14 @@ unset __pg_line __pg_key VPS_RUNTIME
 # shellcheck source=../lib/vps-common.sh
 source scripts/lib/vps-common.sh
 
+assert_ok "media storage key accepts generated workspace/project/UUID key" \
+  vps_validate_media_storage_key "cworkspace123/cproject456/550e8400-e29b-41d4-a716-446655440000"
+assert_fail "media storage key rejects traversal segments" \
+  vps_validate_media_storage_key "cworkspace123/cproject456/../../outside"
+assert_fail "media storage key rejects shell metacharacters" \
+  vps_validate_media_storage_key 'cworkspace123/cproject456/$(touch /tmp/polka-restore-pwned)'
+assert_file_missing "media key validation did not execute shell payload" /tmp/polka-restore-pwned
+
 cleanup() {
   if [[ -n "$PROBE_DB" ]]; then
     vps_harness_drop_probe_database "$PROBE_DB" >/dev/null 2>&1 || true
