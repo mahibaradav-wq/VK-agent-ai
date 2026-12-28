@@ -27,6 +27,10 @@ backup_dir="$(realpath "$(dirname "$BACKUP_MANIFEST")")"
 manifest_names="$(awk '{ separator = index($0, "  "); if (separator > 0) print substr($0, separator + 2) }' "$BACKUP_MANIFEST" | sort)"
 expected_names="$(printf '%s\n%s\n' "polka-db-$stamp.dump" "polka-media-$stamp.tar.gz" | sort)"
 [[ "$manifest_names" == "$expected_names" ]] || { echo "Backup manifest does not match selected files." >&2; exit 1; }
+(
+  cd "$backup_dir"
+  sha256sum --check "$(basename "$BACKUP_MANIFEST")"
+)
 tar -tzf "$MEDIA_BACKUP" >/dev/null
 mkdir -p "$BACKUP_DIR"
 chmod 700 "$BACKUP_DIR"
