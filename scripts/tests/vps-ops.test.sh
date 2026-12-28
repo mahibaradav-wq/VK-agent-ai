@@ -112,7 +112,7 @@ assert_fail "media storage key rejects shell metacharacters" \
   vps_validate_media_storage_key "cworkspace123/cproject456/\$(touch $MEDIA_KEY_PWNED)"
 assert_file_missing "media key validation did not execute shell payload" "$MEDIA_KEY_PWNED"
 
-MALICIOUS_MEDIA_ARCHIVE="$(mktemp /tmp/polka-malicious-media.XXXXXX.tar.gz)"
+MALICIOUS_MEDIA_ARCHIVE="$(mktemp /tmp/polka-malicious-media.XXXXXX)"
 python3 - "$MALICIOUS_MEDIA_ARCHIVE" <<'PY'
 import io
 import sys
