@@ -89,4 +89,20 @@ failed_snapshot="$(find "$WORK/backups/.restore-test-snapshots" -mindepth 1 -max
 [[ -s "$failed_snapshot/pre-restore.sha256" ]]
 echo "PASS scheduled restore preserves its safety snapshot after failure"
 
+# A successful restore followed by a failed final status write is still a failed
+# scheduled run: keep the snapshot available for recovery.
+mkdir -p "$WORK/status-write-failure"
+if SCHEDULED_RESTORE_FIXTURE=YES VPS_RUNTIME=probe BACKUP_RESTORE_TEST=YES \
+  BACKUP_DIR="$WORK/backups" BACKUP_STATUS_FILE="$WORK/status-write-failure" INCIDENT_LOG="$WORK/incidents-status-failure.log" \
+  bash "$WORK/scripts/backup-scheduled.sh" >"$WORK/status-failure-stdout" 2>"$WORK/status-failure-stderr"; then
+  echo "FAIL: scheduled backup succeeded despite a failed final status write." >&2
+  exit 1
+fi
+status_failure_snapshot="$(find "$WORK/backups/.restore-test-snapshots" -mindepth 1 -maxdepth 1 -type d -name 'snapshot-*' -print -quit)"
+[[ -n "$status_failure_snapshot" && -d "$status_failure_snapshot" && ! -L "$status_failure_snapshot" ]]
+[[ -s "$status_failure_snapshot/pre-restore.dump" ]]
+[[ -s "$status_failure_snapshot/pre-restore-media.tar.gz" ]]
+[[ -s "$status_failure_snapshot/pre-restore.sha256" ]]
+echo "PASS scheduled restore preserves its safety snapshot after final status-write failure"
+
 echo "backup-scheduled tests: PASS"
