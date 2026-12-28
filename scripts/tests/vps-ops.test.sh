@@ -111,6 +111,24 @@ assert_fail "media storage key rejects shell metacharacters" \
   vps_validate_media_storage_key 'cworkspace123/cproject456/$(touch /tmp/polka-restore-pwned)'
 assert_file_missing "media key validation did not execute shell payload" /tmp/polka-restore-pwned
 
+MALICIOUS_MEDIA_ARCHIVE="$(mktemp /tmp/polka-malicious-media.XXXXXX.tar.gz)"
+python3 - "$MALICIOUS_MEDIA_ARCHIVE" <<'PY'
+import io
+import sys
+import tarfile
+with tarfile.open(sys.argv[1], "w:gz") as archive:
+    link = tarfile.TarInfo("./escape")
+    link.type = tarfile.SYMTYPE
+    link.linkname = "/etc/passwd"
+    archive.addfile(link)
+    payload = b"fixture"
+    item = tarfile.TarInfo("./photo.jpg")
+    item.size = len(payload)
+    archive.addfile(item, io.BytesIO(payload))
+PY
+assert_fail "media archive rejects symlink members" vps_validate_media_archive "$MALICIOUS_MEDIA_ARCHIVE"
+rm -f "$MALICIOUS_MEDIA_ARCHIVE"
+
 cleanup() {
   if [[ -n "$PROBE_DB" ]]; then
     vps_harness_drop_probe_database "$PROBE_DB" >/dev/null 2>&1 || true
