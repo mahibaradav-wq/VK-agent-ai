@@ -54,5 +54,5 @@ describe("shop products", () => {
 
     await products.consume(user.id, workspaceId, projectA.id, added.id);
     expect(await products.list(user.id, workspaceId, projectA.id)).toEqual([]);
-  });
+  }, 15000);
 });

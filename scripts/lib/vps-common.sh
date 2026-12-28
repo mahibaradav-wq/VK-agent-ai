@@ -595,6 +595,14 @@ vps_mark_service() {
 
 vps_stop_writers() {
   if [[ "${VPS_RUNTIME:-compose}" == "probe" ]]; then
+    if [[ "${PROBE_FAIL_STOP_WRITERS_AFTER_FIRST:-false}" == "true" && -f "$PROBE_STATE_DIR/.stop-writers-called" ]]; then
+      echo "Simulated inability to confirm app and worker are stopped." >&2
+      return 1
+    fi
+    if [[ "${PROBE_FAIL_STOP_WRITERS_AFTER_FIRST:-false}" == "true" ]]; then
+      mkdir -p "$PROBE_STATE_DIR"
+      : >"$PROBE_STATE_DIR/.stop-writers-called"
+    fi
     vps_mark_service app stopped
     vps_mark_service worker stopped
     return 0
@@ -772,7 +780,9 @@ vps_record_sha() {
 
 vps_internal_health() {
   if [[ "${VPS_RUNTIME:-compose}" == "probe" ]]; then
-    [[ -f "$PROBE_STATE_DIR/app.running" ]]
+    [[ "${PROBE_FAIL_INTERNAL_HEALTH:-false}" != "true" &&
+       -f "$PROBE_STATE_DIR/app.running" &&
+       -f "$PROBE_STATE_DIR/worker.running" ]]
     return
   fi
   vps_compose exec -T app node -e "fetch('http://127.0.0.1:3000/api/ready').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
@@ -800,8 +810,8 @@ vps_wait_for_internal_health() {
     fi
   done
 
-  echo "Initial install did not become ready. The app or worker may be unavailable." >&2
-  echo "Leave services running for diagnosis; inspect docker compose ps and logs before retrying." >&2
+  echo "Application and worker did not become ready." >&2
+  echo "Inspect docker compose ps and logs before retrying." >&2
   return 1
 }
 
@@ -833,6 +843,30 @@ vps_snapshot_live_state() {
 
 vps_restore_live_snapshot() {
   local dest_dir="$1"
+  local manifest_names expected_names file
+
+  for file in pre-restore.dump pre-restore-media.tar.gz pre-restore.sha256; do
+    [[ -f "$dest_dir/$file" && ! -L "$dest_dir/$file" && -s "$dest_dir/$file" ]] || {
+      echo "Pre-restore safety snapshot is incomplete: $file" >&2
+      return 1
+    }
+  done
+
+  manifest_names="$(awk '{ separator = index($0, "  "); if (separator > 0) print substr($0, separator + 2) }' "$dest_dir/pre-restore.sha256" | sort)"
+  expected_names="$(printf '%s\n' pre-restore.dump pre-restore-media.tar.gz | sort)"
+  [[ "$manifest_names" == "$expected_names" ]] || {
+    echo "Pre-restore safety snapshot manifest does not match its files." >&2
+    return 1
+  }
+
+  (
+    cd "$dest_dir"
+    sha256sum --check pre-restore.sha256
+  ) || {
+    echo "Pre-restore safety snapshot checksum verification failed." >&2
+    return 1
+  }
+
   vps_restore_database "$dest_dir/pre-restore.dump" || return 1
   vps_extract_media "$dest_dir/pre-restore-media.tar.gz" || return 1
 }

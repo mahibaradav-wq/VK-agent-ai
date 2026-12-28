@@ -156,8 +156,11 @@ vps_require_cmd docker git || exit 1
 : "${DB_BACKUP:?Set DB_BACKUP for scenario B}"
 : "${MEDIA_BACKUP:?Set MEDIA_BACKUP for scenario B}"
 : "${BACKUP_MANIFEST:?Set BACKUP_MANIFEST for scenario B}"
+mkdir -p "$STATE_DIR"
+chmod 700 "$STATE_DIR"
+rollback_snapshot_dir="$STATE_DIR/pre-rollback-$(date -u +%Y%m%dT%H%M%SZ)-${BASHPID}"
 CONFIRM_RESTORE="${CONFIRM_RESTORE:-}" RESTORE_CONFIRM="${RESTORE_CONFIRM:-}" \
-  RESTORE_KEEP_STOPPED=YES \
+  RESTORE_KEEP_STOPPED=YES RESTORE_SNAPSHOT_DIR="$rollback_snapshot_dir" \
   COMPOSE_FILE="$COMPOSE_FILE" ENV_FILE="$ENV_FILE" \
   DB_BACKUP="$DB_BACKUP" MEDIA_BACKUP="$MEDIA_BACKUP" BACKUP_MANIFEST="$BACKUP_MANIFEST" \
   bash "$SCRIPT_DIR/restore-vps.sh"
@@ -165,4 +168,5 @@ git checkout "$previous_sha"
 restore_previous_image
 vps_rollback_compose up -d app worker caddy
 wait_rollback_health
-echo "Scenario B apply finished. Verify login, media, and queue."
+rm -rf -- "$rollback_snapshot_dir"
+echo "Scenario B apply finished. Safety snapshot removed after previous stack readiness. Verify login, media, and queue."

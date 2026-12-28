@@ -386,10 +386,13 @@ manifest="$(ls -1t "$BACKUP"/polka-*.sha256 | head -n1)"
 echo "changed-after-backup" >"$MEDIA/photo.txt"
 vps_probe_exec psql -c 'CREATE TABLE IF NOT EXISTS vps_probe_marker(id int);' >/dev/null
 
-assert_ok "successful restore" \
-  "${common_probe[@]}" CONFIRM_RESTORE=YES RESTORE_CONFIRM=RESTORE \
+assert_ok "successful restore retains explicitly requested safety snapshot" \
+  "${common_probe[@]}" CONFIRM_RESTORE=YES RESTORE_CONFIRM=RESTORE RESTORE_SNAPSHOT_DIR="$WORK/success-snapshot" \
   DB_BACKUP="$dump" MEDIA_BACKUP="$media" BACKUP_MANIFEST="$manifest" \
   bash scripts/restore-vps.sh
+assert_ok "explicit pre-restore snapshot dump retained" test -s "$WORK/success-snapshot/pre-restore.dump"
+assert_ok "explicit pre-restore media snapshot retained" test -s "$WORK/success-snapshot/pre-restore-media.tar.gz"
+assert_ok "explicit pre-restore checksum manifest retained" test -s "$WORK/success-snapshot/pre-restore.sha256"
 
 if grep -q "cabinet-photo" "$MEDIA/photo.txt"; then
   log_pass "restore replaced media content"
@@ -405,6 +408,78 @@ if [[ -f "$STATE/app.running" && -f "$STATE/worker.running" ]]; then
   log_pass "probe services marked running after successful restore"
 else
   log_fail "services not restarted after restore"
+fi
+
+assert_fail "existing requested snapshot path rejected before stopping writers" \
+  "${common_probe[@]}" CONFIRM_RESTORE=YES RESTORE_CONFIRM=RESTORE RESTORE_SNAPSHOT_DIR="$WORK/success-snapshot" \
+  DB_BACKUP="$dump" MEDIA_BACKUP="$media" BACKUP_MANIFEST="$manifest" bash scripts/restore-vps.sh
+assert_ok "app remains running after invalid snapshot path" test -f "$STATE/app.running"
+assert_ok "worker remains running after invalid snapshot path" test -f "$STATE/worker.running"
+
+# Full encrypted recovery drill: age bundle -> verified extraction -> real probe restore -> app/worker readiness.
+if command -v age >/dev/null 2>&1 && command -v age-keygen >/dev/null 2>&1; then
+  encrypted_backup_dir="$WORK/encrypted-backups"
+  recovered_config_dir="$WORK/recovered-config"
+  mkdir -m 700 "$encrypted_backup_dir" "$recovered_config_dir"
+  age-keygen -o "$WORK/recovery-identity.txt" >"$WORK/recovery-keygen.log" 2>&1
+  recovery_recipient="$(grep -Eo 'age1[0-9a-z]+' "$WORK/recovery-keygen.log" | head -n1)"
+  if [[ -z "$recovery_recipient" ]]; then
+    log_fail "age recovery identity did not produce a recipient"
+  else
+    printf 'AUTH_SECRET=probe-recovery-only\nTOKEN_ENCRYPTION_KEY=probe-recovery-key\n' >"$WORK/.env.production"
+    assert_ok "create encrypted recovery bundle" \
+      env BACKUP_DIR="$encrypted_backup_dir" BACKUP_AGE_RECIPIENT="$recovery_recipient" \
+      DB_BACKUP="$dump" MEDIA_BACKUP="$media" BACKUP_MANIFEST="$manifest" \
+      ENV_FILE="$WORK/.env.production" bash scripts/backup-encrypt.sh
+    encrypted_bundle="$encrypted_backup_dir/$(basename "$manifest" .sha256).bundle.tar.gz.age"
+    encrypted_bundle_manifest="$encrypted_backup_dir/$(basename "$manifest" .sha256).bundle.sha256"
+    vps_probe_exec psql -c 'CREATE TABLE IF NOT EXISTS encrypted_restore_guard(id int);' >/dev/null
+    printf 'tampered-after-encryption\n' >"$MEDIA/photo.txt"
+    assert_ok "full encrypted recovery restores database media and configuration" \
+      "${common_probe[@]}" CONFIRM_RESTORE=YES RESTORE_CONFIRM=RESTORE \
+      ENCRYPTED_BACKUP="$encrypted_bundle" BUNDLE_MANIFEST="$encrypted_bundle_manifest" \
+      AGE_IDENTITY="$WORK/recovery-identity.txt" RESTORE_CONFIG_OUTPUT="$recovered_config_dir/.env.production" \
+      ENV_FILE="$WORK/.env.production" bash scripts/restore-encrypted-backup.sh
+    if vps_probe_exec psql -tAc "SELECT to_regclass('public.encrypted_restore_guard');" | grep -q encrypted_restore_guard; then
+      log_fail "encrypted recovery did not restore the pre-backup database"
+    else
+      log_pass "encrypted recovery restored the database dump"
+    fi
+    if grep -q "cabinet-photo" "$MEDIA/photo.txt"; then
+      log_pass "encrypted recovery restored media content"
+    else
+      log_fail "encrypted recovery media content"
+    fi
+    if [[ -f "$recovered_config_dir/.env.production" && "$(stat -c '%a' "$recovered_config_dir/.env.production")" == "600" ]] \
+      && cmp -s "$WORK/.env.production" "$recovered_config_dir/.env.production"; then
+      log_pass "encrypted recovery exported the matching private configuration"
+    else
+      log_fail "encrypted recovery configuration export"
+    fi
+    if [[ -f "$STATE/app.running" && -f "$STATE/worker.running" ]]; then
+      log_pass "encrypted recovery passed app and worker readiness"
+    else
+      log_fail "encrypted recovery did not restore app and worker readiness"
+    fi
+  fi
+else
+  log_fail "age and age-keygen are required for the full encrypted recovery drill"
+fi
+
+# A safety snapshot must be checksum-verified before it can overwrite live state.
+vps_probe_exec psql -c 'CREATE TABLE IF NOT EXISTS vps_snapshot_guard(id int);' >/dev/null
+snapshot_check="$WORK/snapshot-check"
+assert_ok "create pre-restore safety snapshot" vps_snapshot_live_state "$snapshot_check"
+printf '\n-- tampered snapshot\n' >>"$snapshot_check/pre-restore.dump"
+if vps_restore_live_snapshot "$snapshot_check" >/tmp/vps-ops-cmd.out 2>/tmp/vps-ops-cmd.err; then
+  log_fail "tampered safety snapshot was accepted"
+else
+  log_pass "tampered safety snapshot rejected"
+fi
+if vps_probe_exec psql -tAc "SELECT to_regclass('public.vps_snapshot_guard');" | grep -q vps_snapshot_guard; then
+  log_pass "snapshot checksum failure did not modify live database"
+else
+  log_fail "snapshot checksum failure modified live database"
 fi
 
 printf 'deadbeef  %s\ndeadbeef  %s\n' "$(basename "$dump")" "$(basename "$media")" >"$WORK/bogus.sha256"
@@ -462,6 +537,27 @@ assert_fail "restore postgres error leaves services stopped" \
   bash scripts/restore-vps.sh
 assert_file_missing "app not started after failed db restore" "$STATE/app.running"
 
+# A restore is not complete until the restarted app and worker pass readiness.
+echo "changed-after-backup" >"$MEDIA/photo.txt"
+vps_probe_exec psql -c 'CREATE TABLE IF NOT EXISTS vps_restore_health_guard(id int);' >/dev/null
+: >"$STATE/app.running"
+: >"$STATE/worker.running"
+assert_fail "readiness failure rolls database and media back to safety snapshot" \
+  "${common_probe[@]}" PROBE_FAIL_INTERNAL_HEALTH=true HEALTHCHECK_ATTEMPTS=1 HEALTHCHECK_INTERVAL_SECONDS=1 CONFIRM_RESTORE=YES RESTORE_CONFIRM=RESTORE \
+  DB_BACKUP="$dump" MEDIA_BACKUP="$media" BACKUP_MANIFEST="$manifest" \
+  bash scripts/restore-vps.sh
+assert_file_missing "app remains stopped after restore readiness failure" "$STATE/app.running"
+if vps_probe_exec psql -tAc "SELECT to_regclass('public.vps_restore_health_guard');" | grep -q vps_restore_health_guard; then
+  log_pass "readiness failure restored pre-restore database"
+else
+  log_fail "readiness failure left target database active"
+fi
+if grep -q "changed-after-backup" "$MEDIA/photo.txt"; then
+  log_pass "readiness failure restored pre-restore media"
+else
+  log_fail "readiness failure left target media active"
+fi
+
 echo "changed-after-backup" >"$MEDIA/photo.txt"
 vps_probe_exec psql -c 'CREATE TABLE IF NOT EXISTS vps_probe_marker(id int);' >/dev/null
 : >"$STATE/app.running"
@@ -500,6 +596,18 @@ assert_fail "interrupt after db restore keeps writers stopped" \
   DB_BACKUP="$dump" MEDIA_BACKUP="$media" BACKUP_MANIFEST="$manifest" \
   bash scripts/restore-vps.sh
 assert_file_missing "app not started after interrupted restore" "$STATE/app.running"
+
+vps_probe_exec psql -c 'CREATE TABLE IF NOT EXISTS vps_stop_guard(id int);' >/dev/null
+rm -f "$STATE/.stop-writers-called"
+assert_fail "failed writer-stop confirmation aborts safety rollback" \
+  "${common_probe[@]}" PROBE_FAIL_STOP_WRITERS_AFTER_FIRST=true RESTORE_INTERRUPT_STAGE=after-db \
+  CONFIRM_RESTORE=YES RESTORE_CONFIRM=RESTORE DB_BACKUP="$dump" MEDIA_BACKUP="$media" \
+  BACKUP_MANIFEST="$manifest" bash scripts/restore-vps.sh
+if vps_probe_exec psql -tAc "SELECT to_regclass('public.vps_stop_guard');" | grep -q vps_stop_guard; then
+  log_fail "safety rollback ran while writer stop could not be confirmed"
+else
+  log_pass "safety rollback did not run after writer-stop confirmation failed"
+fi
 
 assert_fail "scheduled backup refuses production cron install" \
   env INSTALL_PRODUCTION_CRON=YES bash scripts/backup-scheduled.sh
@@ -641,6 +749,7 @@ assert_file_missing "--plan missing-ref did not create state dir" "$plan_state_d
 
 assert_ok "vps-rollback --plan A" bash scripts/vps-rollback.sh --plan A
 assert_ok "vps-rollback --plan B" bash scripts/vps-rollback.sh --plan B
+# Runtime uniqueness is verified below by holding the timestamp constant across two rollback processes.
 
 # Isolated rollback apply: stub docker, temp git repo, no production volumes.
 ROLLBACK_ROOT="$WORK/rollback-app"
@@ -649,6 +758,26 @@ cp scripts/vps-rollback.sh scripts/restore-vps.sh "$ROLLBACK_ROOT/scripts/"
 cp scripts/lib/vps-common.sh "$ROLLBACK_ROOT/scripts/lib/"
 cp docker-compose.prod.yml "$ROLLBACK_ROOT/docker-compose.prod.yml"
 cp "$ENV_PROBE" "$ROLLBACK_ROOT/.env.production"
+mv "$ROLLBACK_ROOT/scripts/restore-vps.sh" "$ROLLBACK_ROOT/scripts/restore-vps.real.sh"
+cat >"$ROLLBACK_ROOT/scripts/restore-vps.sh" <<'EOF'
+#!/usr/bin/env bash
+set -Eeuo pipefail
+printf '%s\n' "$RESTORE_SNAPSHOT_DIR" >>"$ROLLBACK_SNAPSHOT_LOG"
+exec bash "$(dirname "${BASH_SOURCE[0]}")/restore-vps.real.sh"
+EOF
+chmod +x "$ROLLBACK_ROOT/scripts/restore-vps.sh"
+cat >"$WORK/rollback-bin/date" <<'EOF'
+#!/usr/bin/env bash
+if [[ "$*" == "-u +%Y%m%dT%H%M%SZ" ]]; then
+  printf '20261228T010203Z\n'
+else
+  exec /bin/date "$@"
+fi
+EOF
+chmod +x "$WORK/rollback-bin/date"
+ROLLBACK_SNAPSHOT_LOG="$WORK/rollback-snapshot-paths.log"
+: >"$ROLLBACK_SNAPSHOT_LOG"
+
 git -C "$ROLLBACK_ROOT" init -q
 git -C "$ROLLBACK_ROOT" config user.email "probe@example.test"
 git -C "$ROLLBACK_ROOT" config user.name "probe"
@@ -721,7 +850,7 @@ assert_ok "rollback --apply B restores, keeps writers stopped, then starts previ
   env PATH="$WORK/rollback-bin:$PATH" VPS_RUNTIME=compose VPS_APP_DIR="$ROLLBACK_ROOT" \
   COMPOSE_FILE="$ROLLBACK_ROOT/docker-compose.prod.yml" ENV_FILE="$ROLLBACK_ROOT/.env.production" \
   VPS_STATE_DIR="$ROLLBACK_ROOT/.vps-state" HEALTHCHECK_ATTEMPTS=1 HEALTHCHECK_INTERVAL_SECONDS=1 \
-  CONFIRM_RESTORE=YES RESTORE_CONFIRM=RESTORE \
+  CONFIRM_RESTORE=YES RESTORE_CONFIRM=RESTORE ROLLBACK_SNAPSHOT_LOG="$ROLLBACK_SNAPSHOT_LOG" \
   DB_BACKUP="$rb_dump" MEDIA_BACKUP="$rb_media" BACKUP_MANIFEST="$rb_manifest" \
   bash "$ROLLBACK_ROOT/scripts/vps-rollback.sh" --apply B
 if grep -q 'up -d app worker caddy' "$DOCKER_LOG"; then
@@ -738,6 +867,30 @@ if [[ "$(git -C "$ROLLBACK_ROOT" rev-parse HEAD)" == "$old_sha" ]]; then
   log_pass "rollback B checked out previous SHA"
 else
   log_fail "rollback B did not check out previous SHA"
+fi
+
+if find "$ROLLBACK_ROOT/.vps-state" -maxdepth 1 -type d -name 'pre-rollback-*' | grep -q .; then
+  log_fail "rollback B left the safety snapshot after previous stack became ready"
+else
+  log_pass "rollback B removed safety snapshot only after previous stack readiness"
+fi
+
+# Repeat rollback B with the same timestamp; BASHPID must keep snapshot paths distinct.
+git -C "$ROLLBACK_ROOT" checkout -q "$new_sha"
+assert_ok "second rollback --apply B completes with fixed timestamp" \
+  env PATH="$WORK/rollback-bin:$PATH" VPS_RUNTIME=compose VPS_APP_DIR="$ROLLBACK_ROOT" \
+  COMPOSE_FILE="$ROLLBACK_ROOT/docker-compose.prod.yml" ENV_FILE="$ROLLBACK_ROOT/.env.production" \
+  VPS_STATE_DIR="$ROLLBACK_ROOT/.vps-state" HEALTHCHECK_ATTEMPTS=1 HEALTHCHECK_INTERVAL_SECONDS=1 \
+  CONFIRM_RESTORE=YES RESTORE_CONFIRM=RESTORE ROLLBACK_SNAPSHOT_LOG="$ROLLBACK_SNAPSHOT_LOG" \
+  DB_BACKUP="$rb_dump" MEDIA_BACKUP="$rb_media" BACKUP_MANIFEST="$rb_manifest" \
+  bash "$ROLLBACK_ROOT/scripts/vps-rollback.sh" --apply B
+snapshot_path_count="$(wc -l <"$ROLLBACK_SNAPSHOT_LOG" | tr -d ' ')"
+unique_snapshot_path_count="$(sort -u "$ROLLBACK_SNAPSHOT_LOG" | wc -l | tr -d ' ')"
+if [[ "$snapshot_path_count" == "2" && "$unique_snapshot_path_count" == "2" ]]; then
+  log_pass "rollback snapshot paths are unique across same-second processes"
+else
+  log_fail "rollback snapshot paths collide across same-second processes"
+  cat "$ROLLBACK_SNAPSHOT_LOG" >&2
 fi
 
 assert_fail "rollback --apply A without previous SHA" \
@@ -848,9 +1001,9 @@ rotate_dir="$WORK/rotate-backups"
 mkdir -p "$rotate_dir"
 chmod 700 "$rotate_dir"
 for stamp in 20260101T000000Z 20260102T000000Z 20260103T000000Z; do
-  echo dump >"$rotate_dir/polka-db-$stamp.dump"
-  echo media >"$rotate_dir/polka-media-$stamp.tar.gz"
-  echo manifest >"$rotate_dir/polka-$stamp.sha256"
+  echo "dump-$stamp" >"$rotate_dir/polka-db-$stamp.dump"
+  echo "media-$stamp" >"$rotate_dir/polka-media-$stamp.tar.gz"
+  (cd "$rotate_dir" && sha256sum "polka-db-$stamp.dump" "polka-media-$stamp.tar.gz" >"polka-$stamp.sha256")
 done
 assert_ok "backup rotate dry-run keeps files" \
   env BACKUP_DIR="$rotate_dir" KEEP_BACKUPS=2 bash scripts/backup-rotate.sh
