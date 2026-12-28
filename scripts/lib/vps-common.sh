@@ -871,6 +871,14 @@ vps_restore_live_snapshot() {
   vps_extract_media "$dest_dir/pre-restore-media.tar.gz" || return 1
 }
 
+vps_validate_media_storage_key() {
+  local key="${1:-}"
+  if [[ ! "$key" =~ ^[A-Za-z0-9_-]+/[A-Za-z0-9_-]+/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]; then
+    echo "Restored media contains an unsafe or unsupported storage key." >&2
+    return 1
+  fi
+}
+
 vps_verify_media_identifiers() {
   if [[ "${PROBE_FAIL_RESTORE_CONSISTENCY:-}" == "true" ]]; then
     echo "Simulated media identifier mismatch." >&2
@@ -886,10 +894,29 @@ vps_verify_media_identifiers() {
     while IFS= read -r key; do
       key="$(echo "$key" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
       [[ -z "$key" ]] && continue
-      if [[ ! -f "$media_root/$key" && ! -f "$media_root/${key#/}" ]]; then
+      if ! vps_validate_media_storage_key "$key"; then
+        missing=1
+        continue
+      fi
+      local media_root_real media_target_real
+      media_root_real="$(realpath "$media_root")" || return 1
+      media_target_real="$(realpath -e "$media_root_real/$key" 2>/dev/null)" || {
         echo "Restored media is missing storage key: $key" >&2
         missing=1
-      fi
+        continue
+      }
+      case "$media_target_real" in
+        "$media_root_real"/*)
+          [[ -f "$media_target_real" ]] || {
+            echo "Restored media is not a regular file for storage key: $key" >&2
+            missing=1
+          }
+          ;;
+        *)
+          echo "Restored media storage key escapes the media directory: $key" >&2
+          missing=1
+          ;;
+      esac
     done <<<"$keys"
     [[ "$missing" -eq 0 ]]
     return
@@ -909,8 +936,20 @@ vps_verify_media_identifiers() {
   while IFS= read -r key; do
     key="$(echo "$key" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
     [[ -z "$key" ]] && continue
-    if ! vps_compose run --rm --no-deps -T --entrypoint sh app -lc "test -f \"/app/data/media/$key\" -o -f \"/app/data/media/${key#/}\""; then
-      echo "Restored media is missing storage key: $key" >&2
+    if ! vps_validate_media_storage_key "$key"; then
+      missing=1
+      continue
+    fi
+    if ! vps_compose run --rm --no-deps -T --entrypoint sh app -lc '
+      set -eu
+      root="$(realpath /app/data/media)"
+      target="$(realpath -e "$root/$1")"
+      case "$target" in
+        "$root"/*) test -f "$target" ;;
+        *) echo "Media storage key escapes the media directory." >&2; exit 1 ;;
+      esac
+    ' sh "$key"; then
+      echo "Restored media is missing or outside the media directory for storage key: $key" >&2
       missing=1
     fi
   done <<<"$keys"
