@@ -68,6 +68,7 @@ fi
   sha256sum --check "$(basename "$BACKUP_MANIFEST")"
 )
 tar -tzf "$MEDIA_BACKUP" >/dev/null
+vps_validate_media_archive "$MEDIA_BACKUP"
 vps_list_dump "$DB_BACKUP"
 
 echo "This will replace the current PostgreSQL database and media files."
