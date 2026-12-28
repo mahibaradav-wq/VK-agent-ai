@@ -101,10 +101,14 @@ vps_rollback_compose() {
 }
 
 require_previous_sha() {
-  [[ "$previous_sha" != "unknown" ]] || {
-    echo "No previous SHA recorded in $STATE_DIR/previous-sha." >&2
+  if [[ ! "$previous_sha" =~ ^[0-9a-f]{40}$ ]]; then
+    echo "Recorded previous SHA is missing or malformed; refusing rollback before stopping services or restoring data." >&2
     exit 1
-  }
+  fi
+  if ! git -C "$ROOT_DIR" cat-file -e "${previous_sha}^{commit}" 2>/dev/null; then
+    echo "Recorded previous SHA is not an available commit in this repository; refusing rollback." >&2
+    exit 1
+  fi
 }
 
 restore_previous_image() {
@@ -140,8 +144,8 @@ wait_rollback_health() {
 }
 
 if [[ "$scenario" == "A" ]]; then
-  require_previous_sha
   vps_require_cmd docker git || exit 1
+  require_previous_sha
   vps_rollback_compose stop app worker
   git checkout "$previous_sha"
   restore_previous_image
@@ -151,8 +155,8 @@ if [[ "$scenario" == "A" ]]; then
   exit 0
 fi
 
-require_previous_sha
 vps_require_cmd docker git || exit 1
+require_previous_sha
 : "${DB_BACKUP:?Set DB_BACKUP for scenario B}"
 : "${MEDIA_BACKUP:?Set MEDIA_BACKUP for scenario B}"
 : "${BACKUP_MANIFEST:?Set BACKUP_MANIFEST for scenario B}"
