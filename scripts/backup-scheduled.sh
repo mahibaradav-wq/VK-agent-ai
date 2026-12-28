@@ -12,7 +12,12 @@ STATUS_FILE="${BACKUP_STATUS_FILE:-$BACKUP_DIR/last-backup.status}"
 INCIDENT_LOG="${INCIDENT_LOG:-$BACKUP_DIR/polka-incidents.log}"
 restore_snapshot_dir=""
 restore_snapshot_root=""
+restore_snapshot_preserve="NO"
 cleanup_restore_test_snapshot() {
+  if [[ "$restore_snapshot_preserve" == "YES" ]]; then
+    echo "WARNING: preserving restore safety snapshot for recovery: $restore_snapshot_dir" >&2
+    return 0
+  fi
   if [[ -n "${restore_snapshot_dir:-}" && -d "$restore_snapshot_dir" && ! -L "$restore_snapshot_dir" ]]; then
     rm -rf -- "$restore_snapshot_dir"
   fi
@@ -80,12 +85,16 @@ if [[ "${BACKUP_RESTORE_TEST:-}" == "YES" ]]; then
   mkdir -p "$restore_snapshot_root"
   chmod 700 "$restore_snapshot_root"
   restore_snapshot_dir="$restore_snapshot_root/snapshot-$stamp-${BASHPID}"
+  # A failed restore may also fail to reapply its pre-restore snapshot. Keep that
+  # snapshot on every non-zero exit; only the successful path may clean it up.
+  restore_snapshot_preserve="YES"
   CONFIRM_RESTORE=YES RESTORE_CONFIRM=RESTORE RESTORE_KEEP_STOPPED=YES \
     RESTORE_SNAPSHOT_DIR="$restore_snapshot_dir" \
     DB_BACKUP="$BACKUP_DIR/polka-db-$stamp.dump" \
     MEDIA_BACKUP="$BACKUP_DIR/polka-media-$stamp.tar.gz" \
     BACKUP_MANIFEST="$manifest" \
     bash "$SCRIPT_DIR/restore-vps.sh"
+  restore_snapshot_preserve="NO"
 fi
 
 write_status "OK $(date -u +%Y-%m-%dT%H:%M:%SZ) manifest=$(basename "$manifest")"
