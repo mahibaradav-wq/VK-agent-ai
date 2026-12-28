@@ -94,9 +94,10 @@ if [[ "${BACKUP_RESTORE_TEST:-}" == "YES" ]]; then
     MEDIA_BACKUP="$BACKUP_DIR/polka-media-$stamp.tar.gz" \
     BACKUP_MANIFEST="$manifest" \
     bash "$SCRIPT_DIR/restore-vps.sh"
-  restore_snapshot_preserve="NO"
 fi
 
 write_status "OK $(date -u +%Y-%m-%dT%H:%M:%SZ) manifest=$(basename "$manifest")"
+# Only allow EXIT cleanup after every final success action has completed.
+restore_snapshot_preserve="NO"
 trap - ERR
 echo "Scheduled backup verified: $manifest"
