@@ -835,6 +835,30 @@ exit 0
 EOF
 chmod +x "$WORK/rollback-bin/docker"
 
+# A malformed previous SHA must be rejected before any writer is stopped or data is restored.
+printf '%s\\n' 'not-a-git-commit' >"$ROLLBACK_ROOT/.vps-state/previous-sha"
+rollback_head_before="$(git -C "$ROLLBACK_ROOT" rev-parse HEAD)"
+: >"$DOCKER_LOG"
+assert_fail "rollback A rejects malformed previous SHA before stopping services" \\
+  env PATH="$WORK/rollback-bin:$PATH" VPS_RUNTIME=compose VPS_APP_DIR="$ROLLBACK_ROOT" \\
+  COMPOSE_FILE="$ROLLBACK_ROOT/docker-compose.prod.yml" ENV_FILE="$ROLLBACK_ROOT/.env.production" \\
+  VPS_STATE_DIR="$ROLLBACK_ROOT/.vps-state" \\
+  bash "$ROLLBACK_ROOT/scripts/vps-rollback.sh" --apply A
+assert_ok "invalid rollback A SHA leaves Git HEAD unchanged" test "$(git -C "$ROLLBACK_ROOT" rev-parse HEAD)" = "$rollback_head_before"
+assert_ok "invalid rollback A SHA does not stop app or worker" test ! -s "$DOCKER_LOG"
+
+: >"$DOCKER_LOG"
+: >"$ROLLBACK_SNAPSHOT_LOG"
+assert_fail "rollback B rejects malformed previous SHA before restore" \\
+  env PATH="$WORK/rollback-bin:$PATH" VPS_RUNTIME=compose VPS_APP_DIR="$ROLLBACK_ROOT" \\
+  COMPOSE_FILE="$ROLLBACK_ROOT/docker-compose.prod.yml" ENV_FILE="$ROLLBACK_ROOT/.env.production" \\
+  VPS_STATE_DIR="$ROLLBACK_ROOT/.vps-state" CONFIRM_RESTORE=YES RESTORE_CONFIRM=RESTORE \\
+  DB_BACKUP="$dump" MEDIA_BACKUP="$media" BACKUP_MANIFEST="$manifest" \\
+  bash "$ROLLBACK_ROOT/scripts/vps-rollback.sh" --apply B
+assert_ok "invalid rollback B SHA does not invoke restore" test ! -s "$ROLLBACK_SNAPSHOT_LOG"
+assert_ok "invalid rollback B SHA does not stop app or worker" test ! -s "$DOCKER_LOG"
+printf '%s\\n' "$old_sha" >"$ROLLBACK_ROOT/.vps-state/previous-sha"
+
 # Probe restore files for scenario B, still isolated.
 rb_dump="$BACKUP/polka-db-20261224T000000Z.dump"
 rb_media="$BACKUP/polka-media-20261224T000000Z.tar.gz"
