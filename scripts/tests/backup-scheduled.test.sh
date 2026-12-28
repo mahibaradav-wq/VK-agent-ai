@@ -82,7 +82,11 @@ if SCHEDULED_RESTORE_FIXTURE=YES SCHEDULED_RESTORE_FAIL=YES VPS_RUNTIME=probe BA
   exit 1
 fi
 grep -q '^FAIL ' "$WORK/status-failed-restore"
-[[ ! -e "$WORK/backups/.restore-test-snapshots" ]]
-echo "PASS scheduled restore removes temporary snapshot after failure"
+failed_snapshot="$(find "$WORK/backups/.restore-test-snapshots" -mindepth 1 -maxdepth 1 -type d -name 'snapshot-*' -print -quit)"
+[[ -n "$failed_snapshot" && -d "$failed_snapshot" && ! -L "$failed_snapshot" ]]
+[[ -s "$failed_snapshot/pre-restore.dump" ]]
+[[ -s "$failed_snapshot/pre-restore-media.tar.gz" ]]
+[[ -s "$failed_snapshot/pre-restore.sha256" ]]
+echo "PASS scheduled restore preserves its safety snapshot after failure"
 
 echo "backup-scheduled tests: PASS"
