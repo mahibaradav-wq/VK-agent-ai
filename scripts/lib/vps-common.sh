@@ -695,6 +695,38 @@ vps_verify_database() {
   vps_compose exec -T postgres sh -lc 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -c "SELECT 1 FROM \"_prisma_migrations\" LIMIT 1;"' >/dev/null
 }
 
+vps_validate_media_archive() {
+  local archive="${1:?media archive path required}"
+  python3 - "$archive" <<'PY'
+import posixpath
+import sys
+import tarfile
+
+archive_path = sys.argv[1]
+seen = set()
+try:
+    with tarfile.open(archive_path, "r:gz") as bundle:
+        for member in bundle.getmembers():
+            name = member.name
+            if not name or name.startswith("/") or "\\" in name:
+                raise ValueError("Media archive contains an absolute or invalid path.")
+            parts = name.split("/")
+            if any(part == ".." for part in parts):
+                raise ValueError("Media archive contains a parent-directory traversal path.")
+            normalized = posixpath.normpath(name)
+            if normalized == ".." or normalized.startswith("../"):
+                raise ValueError("Media archive path escapes its root.")
+            if normalized in seen:
+                raise ValueError("Media archive contains duplicate paths.")
+            seen.add(normalized)
+            if not (member.isfile() or member.isdir()):
+                raise ValueError("Media archive may contain regular files and directories only.")
+except (OSError, tarfile.TarError, ValueError) as error:
+    print(str(error), file=sys.stderr)
+    raise SystemExit(1)
+PY
+}
+
 vps_archive_media() {
   local dest="$1"
   local source
@@ -709,9 +741,11 @@ vps_archive_media() {
       return 1
     fi
     tar -czf "$dest" -C "$source" .
+    vps_validate_media_archive "$dest"
     return
   fi
   vps_compose run --rm --no-deps -T --entrypoint sh app -lc 'test -d /app/data/media && tar -czf - -C /app/data/media .' >"$dest"
+  vps_validate_media_archive "$dest"
 }
 
 vps_extract_media() {
