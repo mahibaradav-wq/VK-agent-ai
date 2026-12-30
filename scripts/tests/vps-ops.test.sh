@@ -605,6 +605,21 @@ else
   log_fail "failed media restore left restored schema without media"
 fi
 
+# A failure after extraction into staging must not delete or partially replace live media.
+echo "changed-after-backup" >"$MEDIA/photo.txt"
+rm -f "$STATE/.restore-media-failure-injected"
+: >"$STATE/app.running"
+: >"$STATE/worker.running"
+assert_fail "staged media restore failure triggers safety recovery" \
+  "${common_probe[@]}" PROBE_FAIL_RESTORE_MEDIA_AFTER_STAGE=true CONFIRM_RESTORE=YES RESTORE_CONFIRM=RESTORE \
+  DB_BACKUP="$dump" MEDIA_BACKUP="$media" BACKUP_MANIFEST="$manifest" \
+  bash scripts/restore-vps.sh
+assert_file_missing "app remains stopped after staged media restore failure" "$STATE/app.running"
+if grep -q "changed-after-backup" "$MEDIA/photo.txt"; then
+  log_pass "staged media failure preserves pre-restore media"
+else
+  log_fail "staged media failure changed live media before commit"
+fi
 echo "changed-after-backup" >"$MEDIA/photo.txt"
 assert_fail "consistency failure keeps writers stopped" \
   "${common_probe[@]}" PROBE_FAIL_RESTORE_CONSISTENCY=true CONFIRM_RESTORE=YES RESTORE_CONFIRM=RESTORE \
