@@ -944,6 +944,23 @@ else
   cat "$ROLLBACK_SNAPSHOT_LOG" >&2
 fi
 
+# Corrupt state must be rejected before stopping the currently running writers.
+invalid_state_dir="$WORK/invalid-rollback-state"
+mkdir -m 700 "$invalid_state_dir"
+printf '%s\\n' '--help' >"$invalid_state_dir/previous-sha"
+: >"$DOCKER_LOG"
+assert_fail "rollback rejects malformed previous SHA" \
+  env PATH="$WORK/rollback-bin:$PATH" VPS_RUNTIME=compose VPS_APP_DIR="$ROLLBACK_ROOT" \
+  COMPOSE_FILE="$ROLLBACK_ROOT/docker-compose.prod.yml" ENV_FILE="$ROLLBACK_ROOT/.env.production" \
+  VPS_STATE_DIR="$invalid_state_dir" \
+  bash "$ROLLBACK_ROOT/scripts/vps-rollback.sh" --apply A
+if [[ ! -s "$DOCKER_LOG" ]]; then
+  log_pass "invalid rollback SHA rejected before Docker changes"
+else
+  log_fail "invalid rollback SHA reached Docker before validation"
+  cat "$DOCKER_LOG" >&2
+fi
+
 assert_fail "rollback --apply A without previous SHA" \
   env PATH="$WORK/rollback-bin:$PATH" VPS_RUNTIME=compose VPS_APP_DIR="$ROLLBACK_ROOT" \
   COMPOSE_FILE="$ROLLBACK_ROOT/docker-compose.prod.yml" ENV_FILE="$ROLLBACK_ROOT/.env.production" \
