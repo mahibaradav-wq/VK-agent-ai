@@ -788,6 +788,17 @@ vps_extract_media() {
         return 1
       fi
     fi
+    marker="${PROBE_STATE_DIR:?PROBE_STATE_DIR is required in probe mode}/.restore-media-commit-failure-injected"
+    if [[ "${PROBE_FAIL_RESTORE_MEDIA_DURING_COMMIT:-false}" == "true" && ! -e "$marker" ]]; then
+      : >"$marker"
+      if find "$backup" -mindepth 1 -maxdepth 1 -print -quit | grep -q .; then
+        find "$backup" -mindepth 1 -maxdepth 1 -exec mv -t "$source" -- {} + || echo "WARNING: original media remains in $backup; manual recovery is required." >&2
+      fi
+      rm -rf -- "$staging"
+      rmdir "$backup" 2>/dev/null || true
+      echo "Simulated media commit failure; original media was restored from backup." >&2
+      return 1
+    fi
     if find "$staging" -mindepth 1 -maxdepth 1 -print -quit | grep -q .; then
       if ! find "$staging" -mindepth 1 -maxdepth 1 -exec mv -t "$source" -- {} +; then
         find "$source" -mindepth 1 -maxdepth 1 ! -name "$staging_name" ! -name "$backup_name" -exec rm -rf -- {} + || true
