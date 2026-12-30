@@ -1,0 +1,101 @@
+---
+description: Rules for Polka Social — Next.js 16 App Router + Prisma + multi-tenant SaaS
+globs: ["**/*"]
+alwaysApply: true
+---
+
+# Polka Social — Cursor Rules
+
+## Project identity
+- Product: Polka Social (личный кабинет / multi-tenant SaaS for content planning + AI + publishing to VK/Telegram)
+- Stack: Next.js 16 App Router, React 19, TypeScript strict, Prisma 6, PostgreSQL, Auth.js v5, BullMQ, S3-compatible storage, Tailwind 4
+- Repo: VK-agent-ai → treat as Polka Social
+- Principle: **fail-closed**. Never fake success for integrations, payments, AI, or publishing.
+
+## Architecture invariants (do not violate)
+
+1. **Multi-tenant isolation**
+   - All user data is scoped by `workspaceId`.
+   - Always verify membership + role on the server before any mutation or sensitive read.
+   - Reject foreign `workspaceId` / `projectId` / `postId` / `mediaId`. Never trust client-provided IDs alone.
+
+2. **Server-only business logic**
+   - Publishing, approval, AI generation, billing, token handling → server only (Server Actions / Route Handlers / worker).
+   - UI never decides publish success or integration status.
+
+3. **Content versioning & approval**
+   - `Post` → `PostVersion`. Approval is bound to a specific `postVersionId`.
+   - Changing meaningful content creates a new version and invalidates previous approval.
+   - Only the approved current version may enter the publish queue.
+
+4. **Publishing engine**
+   - `PublishJob` always written to PostgreSQL first.
+   - Idempotency via `idempotencyKey`. Successful targets must never be resent.
+   - Unknown/ambiguous platform results → `requires_manual_check` (no blind retry).
+   - Without credentials → `integration_not_configured`, never a fake success.
+   - Live network calls gated by `SOCIAL_PUBLISH_LIVE=true`.
+
+5. **Secrets & credentials**
+   - Social tokens and AI keys are encrypted (AES-256-GCM) with `TOKEN_ENCRYPTION_KEY`.
+   - Never return secrets to the frontend.
+   - Never log tokens, API keys, or connection strings.
+   - Passwords for Telegram/VK accounts are rejected.
+
+6. **Auth**
+   - Auth.js (Credentials) + `sessionVersion`.
+   - After password reset, increment `sessionVersion` so old JWTs are rejected.
+   - Fail closed if DB is unavailable during session validation.
+
+7. **Honesty in UI**
+   - No simulated successful payments, emails, publishes, or AI outputs.
+   - Missing config → show "requires setup", not a green success state.
+   - Analytics: do not fill unavailable metrics with zeros; mark demo data explicitly.
+
+## Coding conventions
+
+### TypeScript & Next.js
+- Strict TypeScript. Prefer explicit types for public functions and Prisma payloads.
+- App Router only. Prefer Server Components by default; add `"use client"` only when needed.
+- Server Actions / Route Handlers for mutations. Validate inputs with Zod.
+- Dates: store UTC in DB, display in user timezone (Luxon).
+
+### Prisma
+- Use the generated client. Avoid raw SQL unless necessary.
+- Prefer transactions for multi-step writes (approval + status change, job + attempts).
+- Keep schema changes via migrations (`prisma migrate`).
+
+### Tailwind
+- Use existing design tokens (`bg-cream`, `text-ink`, etc.) and CVA patterns already in the project.
+- Do not introduce a second design system.
+
+### Error handling
+- Map platform errors to temporary vs permanent failures.
+- Surface clear, non-leaking error messages to the UI.
+- Write important actions to `AuditLog` where appropriate.
+
+### Testing
+- Prefer existing Vitest + Playwright patterns.
+- Critical paths: auth, workspace access control, publish job idempotency, approval flow.
+
+## What to avoid
+- Fake success states for integrations / payments / AI / publish.
+- Client-side authorization decisions.
+- Storing plaintext tokens.
+- Blind retries of successful or ambiguous publish targets.
+- Expanding public registration or billing without explicit product decision (currently restricted / 410).
+- Large refactors of working publish/approval invariants without strong reason.
+
+## When adding features
+1. Decide the workspace role required (Owner / Admin / Editor / Approver / Viewer).
+2. Enforce it on the server.
+3. Prefer extending existing modules under `src/modules/*` and `src/server/*`.
+4. Keep docs/runbooks in sync if operational behavior changes (queues, integrations, deploy).
+
+## Useful paths
+- Auth: `src/auth.ts`, `src/modules/auth/`
+- Queue / worker: `src/server/queue/`
+- Social adapters: `src/server/social/`
+- Prisma schema: `prisma/schema.prisma`
+- Security notes: `docs/security.md`
+- Queue runbook: `docs/runbooks/queues.md`
+- Integrations runbook: `docs/runbooks/integrations.md`
