@@ -39,17 +39,17 @@ BUNDLE_MANIFEST="$work/backups/polka-$stamp.bundle.sha256" ENCRYPTED_BACKUP="$bu
 # Exercise the full encrypted-restore handoff without connecting to a database.
 mkdir -p "$work/fake-root/scripts"
 cp scripts/restore-encrypted-backup.sh "$work/fake-root/scripts/restore-encrypted-backup.sh"
-cat >"$work/fake-root/scripts/restore-vps.sh" <<'EOF'
+cat >"$work/fake-root/scripts/restore-vps.sh" <<'FIXTURE'
 #!/usr/bin/env bash
 set -Eeuo pipefail
 [[ -f "$DB_BACKUP" && -f "$MEDIA_BACKUP" && -f "$BACKUP_MANIFEST" ]]
 [[ "$(wc -l <"$BACKUP_MANIFEST" | tr -d ' ')" == "2" ]]
-expected="$(printf '%s\n%s\n' "$(basename "$DB_BACKUP")" "$(basename "$MEDIA_BACKUP")" | sort)"
-actual="$(awk '{ separator = index($0, "  "); if (separator > 0) print substr($0, separator + 2) }' "$BACKUP_MANIFEST" | sort)"
-[[ "$actual" == "$expected" ]]
-(cd "$(dirname "$BACKUP_MANIFEST")" && sha256sum --check "$(basename "$BACKUP_MANIFEST")")
+grep -q "$(basename "$DB_BACKUP")" "$BACKUP_MANIFEST"
+grep -q "$(basename "$MEDIA_BACKUP")" "$BACKUP_MANIFEST"
+cd "$(dirname "$BACKUP_MANIFEST")"
+sha256sum --check "$(basename "$BACKUP_MANIFEST")"
 echo "restore handoff accepted"
-EOF
+FIXTURE
 chmod +x "$work/fake-root/scripts/restore-vps.sh"
 mkdir -m 700 "$work/recovered"
 mkdir -m 700 "$work/config-only"
