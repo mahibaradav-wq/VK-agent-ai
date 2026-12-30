@@ -380,11 +380,10 @@ common_probe=(
   BACKUP_DIR="$BACKUP"
 )
 
-flock -n "$BACKUP/.backup-vps.lock" -c "sleep 5" &
+flock -n "$BACKUP/.backup-vps.lock" -c "sleep 1" &
 backup_lock_pid=$!
 sleep 0.2
 assert_fail "overlapping backup is rejected by the lock" "${common_probe[@]}" bash scripts/backup-vps.sh
-kill "$backup_lock_pid" >/dev/null 2>&1 || true
 wait "$backup_lock_pid" >/dev/null 2>&1 || true
 assert_ok "overlapping backup leaves app running" test -f "$STATE/app.running"
 assert_ok "overlapping backup leaves worker running" test -f "$STATE/worker.running"
