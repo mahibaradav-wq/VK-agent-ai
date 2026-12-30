@@ -32,6 +32,15 @@ if [[ "${INSTALL_PRODUCTION_CRON:-}" == "YES" ]]; then
   exit 1
 fi
 
+command -v flock >/dev/null 2>&1 || { echo "flock is required to serialize scheduled backup runs." >&2; exit 1; }
+mkdir -p "$BACKUP_DIR"
+chmod 700 "$BACKUP_DIR"
+exec 8>"$BACKUP_DIR/.backup-scheduled.lock"
+if ! flock -n 8; then
+  echo "Another scheduled backup run is already active for $BACKUP_DIR." >&2
+  exit 75
+fi
+
 notify() {
   INCIDENT_LOG="$INCIDENT_LOG" bash "$SCRIPT_DIR/incident-notify.sh" "$1" "$2" || true
 }
