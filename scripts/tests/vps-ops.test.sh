@@ -497,6 +497,15 @@ fi
 vps_probe_exec psql -c 'CREATE TABLE IF NOT EXISTS vps_snapshot_guard(id int);' >/dev/null
 snapshot_check="$WORK/snapshot-check"
 assert_ok "create pre-restore safety snapshot" vps_snapshot_live_state "$snapshot_check"
+
+invalid_snapshot="$WORK/invalid-pre-restore-snapshot"
+assert_fail "safety snapshot rejects an unreadable PostgreSQL dump" \
+  env VPS_RUNTIME=probe PROBE_PGHOST="$PROBE_PGHOST" PROBE_PGPORT="$PROBE_PGPORT" \
+  PROBE_PGUSER="$PROBE_PGUSER" PROBE_PGDATABASE="$PROBE_PGDATABASE" \
+  PROBE_PGPASSWORD="${PROBE_PGPASSWORD:-}" PROBE_MEDIA_DIR="$MEDIA" PROBE_STATE_DIR="$STATE" \
+  PROBE_FAIL_DUMP_VALIDATE=true vps_snapshot_live_state "$invalid_snapshot"
+assert_file_missing "invalid safety snapshot has no checksum manifest" "$invalid_snapshot/pre-restore.sha256"
+rm -rf -- "$invalid_snapshot"
 printf '\n-- tampered snapshot\n' >>"$snapshot_check/pre-restore.dump"
 if vps_restore_live_snapshot "$snapshot_check" >/tmp/vps-ops-cmd.out 2>/tmp/vps-ops-cmd.err; then
   log_fail "tampered safety snapshot was accepted"
