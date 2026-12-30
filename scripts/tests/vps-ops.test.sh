@@ -629,6 +629,22 @@ if grep -q "changed-after-backup" "$MEDIA/photo.txt"; then
 else
   log_fail "staged media failure changed live media before commit"
 fi
+
+# A commit failure after old files move to backup must restore every original file.
+echo "changed-after-backup" >"$MEDIA/photo.txt"
+rm -f "$STATE/.restore-media-commit-failure-injected"
+: >"$STATE/app.running"
+: >"$STATE/worker.running"
+assert_fail "media commit failure restores original media from backup" \
+  "${common_probe[@]}" PROBE_FAIL_RESTORE_MEDIA_DURING_COMMIT=true CONFIRM_RESTORE=YES RESTORE_CONFIRM=RESTORE \
+  DB_BACKUP="$dump" MEDIA_BACKUP="$media" BACKUP_MANIFEST="$manifest" \
+  bash scripts/restore-vps.sh
+assert_file_missing "app remains stopped after media commit failure" "$STATE/app.running"
+if grep -q "changed-after-backup" "$MEDIA/photo.txt"; then
+  log_pass "media commit failure restored the original media directory contents"
+else
+  log_fail "media commit failure lost the original media directory contents"
+fi
 echo "changed-after-backup" >"$MEDIA/photo.txt"
 assert_fail "consistency failure keeps writers stopped" \
   "${common_probe[@]}" PROBE_FAIL_RESTORE_CONSISTENCY=true CONFIRM_RESTORE=YES RESTORE_CONFIRM=RESTORE \
