@@ -380,6 +380,15 @@ common_probe=(
   BACKUP_DIR="$BACKUP"
 )
 
+flock -n "$BACKUP/.backup-vps.lock" -c "sleep 5" &
+backup_lock_pid=$!
+sleep 0.2
+assert_fail "overlapping backup is rejected by the lock" "${common_probe[@]}" bash scripts/backup-vps.sh
+kill "$backup_lock_pid" >/dev/null 2>&1 || true
+wait "$backup_lock_pid" >/dev/null 2>&1 || true
+assert_ok "overlapping backup leaves app running" test -f "$STATE/app.running"
+assert_ok "overlapping backup leaves worker running" test -f "$STATE/worker.running"
+
 assert_ok "successful backup" "${common_probe[@]}" bash scripts/backup-vps.sh
 mapfile -t first_set < <(ls -1 "$BACKUP"/polka-db-*.dump "$BACKUP"/polka-media-*.tar.gz "$BACKUP"/polka-*.sha256 | sort)
 if ((${#first_set[@]} == 3)); then
