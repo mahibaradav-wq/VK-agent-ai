@@ -654,6 +654,10 @@ vps_dump_database() {
 
 vps_list_dump() {
   local dump="$1"
+  if [[ "${PROBE_FAIL_DUMP_VALIDATE:-false}" == "true" ]]; then
+    echo "Simulated PostgreSQL dump validation failure." >&2
+    return 1
+  fi
   if [[ "${VPS_RUNTIME:-compose}" == "probe" ]]; then
     if grep -q '^-- PostgreSQL database dump' "$dump"; then
       return 0
@@ -927,8 +931,21 @@ vps_snapshot_live_state() {
   local dest_dir="$1"
   mkdir -p "$dest_dir"
   chmod 700 "$dest_dir"
-  vps_dump_database "$dest_dir/pre-restore.dump"
-  vps_archive_media "$dest_dir/pre-restore-media.tar.gz"
+  vps_dump_database "$dest_dir/pre-restore.dump" || return 1
+  [[ -s "$dest_dir/pre-restore.dump" ]] || {
+    echo "Pre-restore database snapshot is empty." >&2
+    return 1
+  }
+  vps_list_dump "$dest_dir/pre-restore.dump" || {
+    echo "Pre-restore database snapshot failed pg_restore validation." >&2
+    return 1
+  }
+  vps_archive_media "$dest_dir/pre-restore-media.tar.gz" || return 1
+  [[ -s "$dest_dir/pre-restore-media.tar.gz" ]] || {
+    echo "Pre-restore media snapshot is empty." >&2
+    return 1
+  }
+  vps_validate_media_archive "$dest_dir/pre-restore-media.tar.gz" || return 1
   (
     cd "$dest_dir"
     sha256sum pre-restore.dump pre-restore-media.tar.gz >pre-restore.sha256
