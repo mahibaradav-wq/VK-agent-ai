@@ -31,10 +31,21 @@ test -s "$work/unpacked/polka-release-$stamp.txt"
 grep -Eq '^commit=[0-9a-f]{40,64}$' "$work/unpacked/polka-release-$stamp.txt"
 grep -q "  polka-release-$stamp.txt$" "$work/unpacked/polka-$stamp.sha256"
 test ! -e "$work/unpacked/identity.txt"
-grep -q '  .env.production
-BUNDLE_MANIFEST="$work/backups/polka-$stamp.bundle.sha256" ENCRYPTED_BACKUP="$bundle" \
-  AGE_IDENTITY="$work/identity.txt" CONFIRM_RESTORE=YES RESTORE_VERIFY_ONLY=YES \
-  bash scripts/restore-encrypted-backup.sh
+grep -q '  .env.production$' "$work/unpacked/polka-$stamp.sha256"
+
+# A checksum mismatch in a plaintext source must block bundle creation.
+mkdir -p "$work/corrupt-source" "$work/corrupt-output"
+cp "$work/backups/polka-db-$stamp.dump" "$work/corrupt-source/"
+cp "$work/backups/polka-media-$stamp.tar.gz" "$work/corrupt-source/"
+cp "$work/backups/polka-$stamp.sha256" "$work/corrupt-source/"
+printf 'tampered database\\n' >>"$work/corrupt-source/polka-db-$stamp.dump"
+if corrupt_source_output="$(BACKUP_DIR="$work/corrupt-output" BACKUP_AGE_RECIPIENT="$recipient" DB_BACKUP="$work/corrupt-source/polka-db-$stamp.dump" MEDIA_BACKUP="$work/corrupt-source/polka-media-$stamp.tar.gz" BACKUP_MANIFEST="$work/corrupt-source/polka-$stamp.sha256" ENV_FILE="$work/.env.production" bash scripts/backup-encrypt.sh 2>&1)"; then
+  echo "FAIL: backup encryption accepted a checksum-mismatched source." >&2
+  exit 1
+fi
+[[ "$corrupt_source_output" == *"FAILED"* ]] || { echo "FAIL: unexpected checksum rejection diagnostic: $corrupt_source_output" >&2; exit 1; }
+[[ ! -e "$work/corrupt-output/polka-$stamp.bundle.tar.gz.age" ]]
+echo "PASS backup encryption rejects corrupted plaintext sources"
 
 # Exercise the full encrypted-restore handoff without connecting to a database.
 mkdir -p "$work/fake-root/scripts"
