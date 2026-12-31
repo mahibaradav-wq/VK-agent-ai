@@ -288,18 +288,18 @@ mkdir -p "$work/corrupt-source" "$work/corrupt-output"
 cp "$work/backups/polka-db-$stamp.dump" "$work/corrupt-source/"
 cp "$work/backups/polka-media-$stamp.tar.gz" "$work/corrupt-source/"
 cp "$work/backups/polka-$stamp.sha256" "$work/corrupt-source/"
-printf 'tampered database\\n' >>"$work/corrupt-source/polka-db-$stamp.dump"
-if corrupt_source_output="$(BACKUP_DIR="$work/corrupt-output" BACKUP_AGE_RECIPIENT="$recipient" \\
-  DB_BACKUP="$work/corrupt-source/polka-db-$stamp.dump" \\
-  MEDIA_BACKUP="$work/corrupt-source/polka-media-$stamp.tar.gz" \\
-  BACKUP_MANIFEST="$work/corrupt-source/polka-$stamp.sha256" \\
+printf 'tampered database\n' >>"$work/corrupt-source/polka-db-$stamp.dump"
+if corrupt_source_output="$(BACKUP_DIR="$work/corrupt-output" BACKUP_AGE_RECIPIENT="$recipient" \
+  DB_BACKUP="$work/corrupt-source/polka-db-$stamp.dump" \
+  MEDIA_BACKUP="$work/corrupt-source/polka-media-$stamp.tar.gz" \
+  BACKUP_MANIFEST="$work/corrupt-source/polka-$stamp.sha256" \
   ENV_FILE="$work/.env.production" bash scripts/backup-encrypt.sh 2>&1)"; then
   echo "FAIL: backup encryption accepted a plaintext file with a checksum mismatch." >&2
   exit 1
 fi
 [[ "$corrupt_source_output" == *"FAILED"* ]] || {
   echo "FAIL: corrupted plaintext source rejected for an unexpected reason." >&2
-  printf '%s\\n' "$corrupt_source_output" >&2
+  printf '%s\n' "$corrupt_source_output" >&2
   exit 1
 }
 [[ ! -e "$work/corrupt-output/polka-$stamp.bundle.tar.gz.age" ]]
