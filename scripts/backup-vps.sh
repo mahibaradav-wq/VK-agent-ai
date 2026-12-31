@@ -12,7 +12,7 @@ ENV_FILE="${ENV_FILE:-$ROOT_DIR/.env.production}"
 BACKUP_DIR="${BACKUP_DIR:-/opt/polka-social-backups}"
 VPS_RUNTIME="${VPS_RUNTIME:-compose}"
 
-vps_require_cmd tar sha256sum python3 || exit 1
+vps_require_cmd tar sha256sum python3 flock || exit 1
 if [[ "$VPS_RUNTIME" == "probe" ]]; then
   vps_require_cmd pg_dump pg_restore pg_isready psql || exit 1
   : "${PROBE_PGHOST:?Set PROBE_PGHOST for isolated backup tests}"
@@ -31,6 +31,14 @@ fi
 vps_require_free_bytes "$BACKUP_DIR" || exit 1
 mkdir -p "$BACKUP_DIR"
 chmod 700 "$BACKUP_DIR"
+
+# Hold the lock in a supervising flock process, not in the backup shell.
+# --close prevents grandchildren (e.g. a delayed pg_dump probe) from keeping
+# the lock after this script is interrupted.
+if [[ "${BACKUP_LOCK_HELD:-false}" != "true" ]]; then
+  exec flock -n --close "$BACKUP_DIR/.backup-vps.lock" \
+    env BACKUP_LOCK_HELD=true "$0" "$@"
+fi
 
 timestamp="$(date -u +%Y%m%dT%H%M%SZ)"
 db_name="polka-db-$timestamp.dump"

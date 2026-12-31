@@ -654,6 +654,10 @@ vps_dump_database() {
 
 vps_list_dump() {
   local dump="$1"
+  if [[ "${PROBE_FAIL_DUMP_VALIDATE:-false}" == "true" ]]; then
+    echo "Simulated PostgreSQL dump validation failure." >&2
+    return 1
+  fi
   if [[ "${VPS_RUNTIME:-compose}" == "probe" ]]; then
     if grep -q '^-- PostgreSQL database dump' "$dump"; then
       return 0
@@ -749,8 +753,7 @@ vps_archive_media() {
 }
 
 vps_extract_media() {
-  local archive="$1"
-  local source staging
+  local archive="$1" source staging backup staging_name backup_name marker
   if [[ "${PROBE_FAIL_RESTORE_MEDIA:-}" == "true" ]]; then
     echo "Simulated media extract failure." >&2
     return 1
@@ -758,24 +761,97 @@ vps_extract_media() {
   if [[ "${VPS_RUNTIME:-compose}" == "probe" ]]; then
     source="${PROBE_MEDIA_DIR:?PROBE_MEDIA_DIR is required in probe mode}"
     mkdir -p "$source"
-    staging="$(mktemp -d "$source/.restore-staging.XXXXXX")"
-    tar -xzf "$archive" -C "$staging"
-    find "$source" -mindepth 1 -maxdepth 1 ! -name "$(basename "$staging")" -exec rm -rf -- {} +
-    find "$staging" -mindepth 1 -maxdepth 1 -exec mv -t "$source" -- {} +
+    [[ -d "$source" && ! -L "$source" ]] || { echo "Media restore target must be a real directory." >&2; return 1; }
+    staging="$(mktemp -d "$source/.restore-staging.XXXXXX")" || return 1
+    backup="$(mktemp -d "$source/.restore-previous.XXXXXX")" || { rm -rf -- "$staging"; return 1; }
+    if ! tar -xzf "$archive" -C "$staging"; then
+      rm -rf -- "$staging" "$backup"
+      echo "Media archive extraction failed; existing media was not changed." >&2
+      return 1
+    fi
+    marker="${PROBE_STATE_DIR:?PROBE_STATE_DIR is required in probe mode}/.restore-media-failure-injected"
+    if [[ "${PROBE_FAIL_RESTORE_MEDIA_AFTER_STAGE:-false}" == "true" && ! -e "$marker" ]]; then
+      : >"$marker"
+      rm -rf -- "$staging" "$backup"
+      echo "Simulated failure after media staging; existing media was not changed." >&2
+      return 1
+    fi
+    staging_name="$(basename "$staging")"
+    backup_name="$(basename "$backup")"
+    if find "$source" -mindepth 1 -maxdepth 1 ! -name "$staging_name" ! -name "$backup_name" -print -quit | grep -q .; then
+      if ! find "$source" -mindepth 1 -maxdepth 1 ! -name "$staging_name" ! -name "$backup_name" -exec mv -t "$backup" -- {} +; then
+        if find "$backup" -mindepth 1 -maxdepth 1 -print -quit | grep -q .; then
+          find "$backup" -mindepth 1 -maxdepth 1 -exec mv -t "$source" -- {} + || echo "WARNING: original media remains in $backup; manual recovery is required." >&2
+        fi
+        rm -rf -- "$staging"
+        rmdir "$backup" 2>/dev/null || true
+        return 1
+      fi
+    fi
+    marker="${PROBE_STATE_DIR:?PROBE_STATE_DIR is required in probe mode}/.restore-media-commit-failure-injected"
+    if [[ "${PROBE_FAIL_RESTORE_MEDIA_DURING_COMMIT:-false}" == "true" && ! -e "$marker" ]]; then
+      : >"$marker"
+      if find "$backup" -mindepth 1 -maxdepth 1 -print -quit | grep -q .; then
+        find "$backup" -mindepth 1 -maxdepth 1 -exec mv -t "$source" -- {} + || echo "WARNING: original media remains in $backup; manual recovery is required." >&2
+      fi
+      rm -rf -- "$staging"
+      rmdir "$backup" 2>/dev/null || true
+      echo "Simulated media commit failure; original media was restored from backup." >&2
+      return 1
+    fi
+    if find "$staging" -mindepth 1 -maxdepth 1 -print -quit | grep -q .; then
+      if ! find "$staging" -mindepth 1 -maxdepth 1 -exec mv -t "$source" -- {} +; then
+        find "$source" -mindepth 1 -maxdepth 1 ! -name "$staging_name" ! -name "$backup_name" -exec rm -rf -- {} + || true
+        if find "$backup" -mindepth 1 -maxdepth 1 -print -quit | grep -q .; then
+          find "$backup" -mindepth 1 -maxdepth 1 -exec mv -t "$source" -- {} + || echo "WARNING: original media remains in $backup; manual recovery is required." >&2
+        fi
+        rm -rf -- "$staging"
+        rmdir "$backup" 2>/dev/null || true
+        return 1
+      fi
+    fi
     rmdir "$staging"
-    return
+    rm -rf -- "$backup" || echo "WARNING: previous media backup remains at $backup." >&2
+    return 0
   fi
   vps_compose run --rm --no-deps -T --entrypoint sh app -lc '
     set -eu
-    test -d /app/data/media
-    staging=$(mktemp -d /app/data/media/.restore-staging.XXXXXX)
-    tar -xzf - -C "$staging"
-    find /app/data/media -mindepth 1 -maxdepth 1 ! -name "$(basename "$staging")" -exec rm -rf -- {} +
-    find "$staging" -mindepth 1 -maxdepth 1 -exec mv -t /app/data/media -- {} +
+    root=/app/data/media
+    test -d "$root" && test ! -L "$root"
+    staging=$(mktemp -d "$root/.restore-staging.XXXXXX")
+    backup=$(mktemp -d "$root/.restore-previous.XXXXXX")
+    if ! tar -xzf - -C "$staging"; then
+      rm -rf -- "$staging" "$backup"
+      echo "Media archive extraction failed; existing media was not changed." >&2
+      exit 1
+    fi
+    staging_name=$(basename "$staging")
+    backup_name=$(basename "$backup")
+    if find "$root" -mindepth 1 -maxdepth 1 ! -name "$staging_name" ! -name "$backup_name" -print -quit | grep -q .; then
+      if ! find "$root" -mindepth 1 -maxdepth 1 ! -name "$staging_name" ! -name "$backup_name" -exec mv -t "$backup" -- {} +; then
+        if find "$backup" -mindepth 1 -maxdepth 1 -print -quit | grep -q .; then
+          find "$backup" -mindepth 1 -maxdepth 1 -exec mv -t "$root" -- {} + || echo "WARNING: original media remains in $backup; manual recovery is required." >&2
+        fi
+        rm -rf -- "$staging"
+        rmdir "$backup" 2>/dev/null || true
+        exit 1
+      fi
+    fi
+    if find "$staging" -mindepth 1 -maxdepth 1 -print -quit | grep -q .; then
+      if ! find "$staging" -mindepth 1 -maxdepth 1 -exec mv -t "$root" -- {} +; then
+        find "$root" -mindepth 1 -maxdepth 1 ! -name "$staging_name" ! -name "$backup_name" -exec rm -rf -- {} + || true
+        if find "$backup" -mindepth 1 -maxdepth 1 -print -quit | grep -q .; then
+          find "$backup" -mindepth 1 -maxdepth 1 -exec mv -t "$root" -- {} + || echo "WARNING: original media remains in $backup; manual recovery is required." >&2
+        fi
+        rm -rf -- "$staging"
+        rmdir "$backup" 2>/dev/null || true
+        exit 1
+      fi
+    fi
     rmdir "$staging"
+    rm -rf -- "$backup" || echo "WARNING: previous media backup remains at $backup." >&2
   ' <"$archive"
 }
-
 vps_backup_timestamp_from_name() {
   local name="$1"
   if [[ "$name" =~ ([0-9]{8}T[0-9]{6}Z) ]]; then
@@ -864,10 +940,24 @@ vps_query() {
 
 vps_snapshot_live_state() {
   local dest_dir="$1"
+  local snapshot_runtime="${VPS_SNAPSHOT_RUNTIME:-${VPS_RUNTIME:-compose}}"
   mkdir -p "$dest_dir"
   chmod 700 "$dest_dir"
-  vps_dump_database "$dest_dir/pre-restore.dump"
-  vps_archive_media "$dest_dir/pre-restore-media.tar.gz"
+  (VPS_RUNTIME="$snapshot_runtime" vps_dump_database "$dest_dir/pre-restore.dump") || return 1
+  [[ -s "$dest_dir/pre-restore.dump" ]] || {
+    echo "Pre-restore database snapshot is empty." >&2
+    return 1
+  }
+  (VPS_RUNTIME="$snapshot_runtime" vps_list_dump "$dest_dir/pre-restore.dump") || {
+    echo "Pre-restore database snapshot failed pg_restore validation." >&2
+    return 1
+  }
+  (VPS_RUNTIME="$snapshot_runtime" vps_archive_media "$dest_dir/pre-restore-media.tar.gz") || return 1
+  [[ -s "$dest_dir/pre-restore-media.tar.gz" ]] || {
+    echo "Pre-restore media snapshot is empty." >&2
+    return 1
+  }
+  vps_validate_media_archive "$dest_dir/pre-restore-media.tar.gz" || return 1
   (
     cd "$dest_dir"
     sha256sum pre-restore.dump pre-restore-media.tar.gz >pre-restore.sha256

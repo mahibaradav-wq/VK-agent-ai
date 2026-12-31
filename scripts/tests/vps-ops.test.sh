@@ -380,6 +380,14 @@ common_probe=(
   BACKUP_DIR="$BACKUP"
 )
 
+flock -n "$BACKUP/.backup-vps.lock" -c "sleep 1" &
+backup_lock_pid=$!
+sleep 0.2
+assert_fail "overlapping backup is rejected by the lock" "${common_probe[@]}" bash scripts/backup-vps.sh
+wait "$backup_lock_pid" >/dev/null 2>&1 || true
+assert_ok "overlapping backup leaves app running" test -f "$STATE/app.running"
+assert_ok "overlapping backup leaves worker running" test -f "$STATE/worker.running"
+
 assert_ok "successful backup" "${common_probe[@]}" bash scripts/backup-vps.sh
 mapfile -t first_set < <(ls -1 "$BACKUP"/polka-db-*.dump "$BACKUP"/polka-media-*.tar.gz "$BACKUP"/polka-*.sha256 | sort)
 if ((${#first_set[@]} == 3)); then
@@ -497,6 +505,15 @@ fi
 vps_probe_exec psql -c 'CREATE TABLE IF NOT EXISTS vps_snapshot_guard(id int);' >/dev/null
 snapshot_check="$WORK/snapshot-check"
 assert_ok "create pre-restore safety snapshot" vps_snapshot_live_state "$snapshot_check"
+
+invalid_snapshot="$WORK/invalid-pre-restore-snapshot"
+assert_fail "safety snapshot rejects an unreadable PostgreSQL dump" \
+  env VPS_RUNTIME=probe PROBE_PGHOST="$PROBE_PGHOST" PROBE_PGPORT="$PROBE_PGPORT" \
+  PROBE_PGUSER="$PROBE_PGUSER" PROBE_PGDATABASE="$PROBE_PGDATABASE" \
+  PROBE_PGPASSWORD="$PROBE_PGPASSWORD" PROBE_MEDIA_DIR="$MEDIA" PROBE_STATE_DIR="$STATE" \
+  PROBE_FAIL_DUMP_VALIDATE=true bash -c 'source scripts/lib/vps-common.sh; vps_snapshot_live_state "$1"' _ "$invalid_snapshot"
+assert_file_missing "invalid safety snapshot has no checksum manifest" "$invalid_snapshot/pre-restore.sha256"
+rm -rf -- "$invalid_snapshot"
 printf '\n-- tampered snapshot\n' >>"$snapshot_check/pre-restore.dump"
 if vps_restore_live_snapshot "$snapshot_check" >/tmp/vps-ops-cmd.out 2>/tmp/vps-ops-cmd.err; then
   log_fail "tampered safety snapshot was accepted"
@@ -605,6 +622,37 @@ else
   log_fail "failed media restore left restored schema without media"
 fi
 
+# A failure after extraction into staging must not delete or partially replace live media.
+echo "changed-after-backup" >"$MEDIA/photo.txt"
+rm -f "$STATE/.restore-media-failure-injected"
+: >"$STATE/app.running"
+: >"$STATE/worker.running"
+assert_fail "staged media restore failure triggers safety recovery" \
+  "${common_probe[@]}" PROBE_FAIL_RESTORE_MEDIA_AFTER_STAGE=true CONFIRM_RESTORE=YES RESTORE_CONFIRM=RESTORE \
+  DB_BACKUP="$dump" MEDIA_BACKUP="$media" BACKUP_MANIFEST="$manifest" \
+  bash scripts/restore-vps.sh
+assert_file_missing "app remains stopped after staged media restore failure" "$STATE/app.running"
+if grep -q "changed-after-backup" "$MEDIA/photo.txt"; then
+  log_pass "staged media failure preserves pre-restore media"
+else
+  log_fail "staged media failure changed live media before commit"
+fi
+
+# A commit failure after old files move to backup must restore every original file.
+echo "changed-after-backup" >"$MEDIA/photo.txt"
+rm -f "$STATE/.restore-media-commit-failure-injected"
+: >"$STATE/app.running"
+: >"$STATE/worker.running"
+assert_fail "media commit failure restores original media from backup" \
+  "${common_probe[@]}" PROBE_FAIL_RESTORE_MEDIA_DURING_COMMIT=true CONFIRM_RESTORE=YES RESTORE_CONFIRM=RESTORE \
+  DB_BACKUP="$dump" MEDIA_BACKUP="$media" BACKUP_MANIFEST="$manifest" \
+  bash scripts/restore-vps.sh
+assert_file_missing "app remains stopped after media commit failure" "$STATE/app.running"
+if grep -q "changed-after-backup" "$MEDIA/photo.txt"; then
+  log_pass "media commit failure restored the original media directory contents"
+else
+  log_fail "media commit failure lost the original media directory contents"
+fi
 echo "changed-after-backup" >"$MEDIA/photo.txt"
 assert_fail "consistency failure keeps writers stopped" \
   "${common_probe[@]}" PROBE_FAIL_RESTORE_CONSISTENCY=true CONFIRM_RESTORE=YES RESTORE_CONFIRM=RESTORE \
@@ -691,6 +739,7 @@ if [[ -f "$STATE/app.running" ]]; then
 else
   log_fail "app not restored after interrupt"
 fi
+assert_ok "backup lock released after interrupted backup child exits" flock -n "$BACKUP/.backup-vps.lock" -c true
 
 ENV_PROBE="$WORK/prod.env"
 cat >"$ENV_PROBE" <<'EOF'
@@ -898,7 +947,7 @@ git -C "$ROLLBACK_ROOT" checkout -q "$new_sha"
 : >"$STATE/app.running"
 : >"$STATE/worker.running"
 assert_ok "rollback --apply B restores, keeps writers stopped, then starts previous image" \
-  env PATH="$WORK/rollback-bin:$PATH" VPS_RUNTIME=compose VPS_APP_DIR="$ROLLBACK_ROOT" \
+  env PATH="$WORK/rollback-bin:$PATH" VPS_RUNTIME=compose VPS_SNAPSHOT_RUNTIME=probe VPS_APP_DIR="$ROLLBACK_ROOT" \
   COMPOSE_FILE="$ROLLBACK_ROOT/docker-compose.prod.yml" ENV_FILE="$ROLLBACK_ROOT/.env.production" \
   VPS_STATE_DIR="$ROLLBACK_ROOT/.vps-state" HEALTHCHECK_ATTEMPTS=1 HEALTHCHECK_INTERVAL_SECONDS=1 \
   CONFIRM_RESTORE=YES RESTORE_CONFIRM=RESTORE ROLLBACK_SNAPSHOT_LOG="$ROLLBACK_SNAPSHOT_LOG" \
@@ -929,7 +978,7 @@ fi
 # Repeat rollback B with the same timestamp; BASHPID must keep snapshot paths distinct.
 git -C "$ROLLBACK_ROOT" checkout -q "$new_sha"
 assert_ok "second rollback --apply B completes with fixed timestamp" \
-  env PATH="$WORK/rollback-bin:$PATH" VPS_RUNTIME=compose VPS_APP_DIR="$ROLLBACK_ROOT" \
+  env PATH="$WORK/rollback-bin:$PATH" VPS_RUNTIME=compose VPS_SNAPSHOT_RUNTIME=probe VPS_APP_DIR="$ROLLBACK_ROOT" \
   COMPOSE_FILE="$ROLLBACK_ROOT/docker-compose.prod.yml" ENV_FILE="$ROLLBACK_ROOT/.env.production" \
   VPS_STATE_DIR="$ROLLBACK_ROOT/.vps-state" HEALTHCHECK_ATTEMPTS=1 HEALTHCHECK_INTERVAL_SECONDS=1 \
   CONFIRM_RESTORE=YES RESTORE_CONFIRM=RESTORE ROLLBACK_SNAPSHOT_LOG="$ROLLBACK_SNAPSHOT_LOG" \

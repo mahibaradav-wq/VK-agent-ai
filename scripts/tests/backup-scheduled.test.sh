@@ -13,6 +13,10 @@ set -Eeuo pipefail
 if [[ "${SCHEDULED_RESTORE_FIXTURE:-}" != "YES" ]]; then
   exit 0
 fi
+if [[ "${SCHEDULED_LOCK_HOLD:-}" == "YES" ]]; then
+  : >"${SCHEDULED_LOCK_MARKER:?}"
+  sleep 1
+fi
 stamp="20261227T010203Z"
 printf 'database fixture\n' >"$BACKUP_DIR/polka-db-$stamp.dump"
 printf 'media fixture\n' >"$BACKUP_DIR/polka-media-$stamp.tar.gz"
@@ -116,5 +120,29 @@ status_failure_snapshot="$(find "$WORK/backups/.restore-test-snapshots" -mindept
 [[ -s "$status_failure_snapshot/pre-restore-media.tar.gz" ]]
 [[ -s "$status_failure_snapshot/pre-restore.sha256" ]]
 echo "PASS scheduled restore preserves its safety snapshot after final status-write failure"
+
+# A second scheduled cycle must not overlap encryption/rotation from the first cycle.
+lock_marker="$WORK/scheduled-lock-started"
+SCHEDULED_RESTORE_FIXTURE=YES SCHEDULED_LOCK_HOLD=YES SCHEDULED_LOCK_MARKER="$lock_marker" \
+  BACKUP_DIR="$WORK/backups" BACKUP_STATUS_FILE="$WORK/status-lock-first" INCIDENT_LOG="$WORK/incidents-lock-first.log" \
+  bash "$WORK/scripts/backup-scheduled.sh" >"$WORK/lock-first.out" 2>"$WORK/lock-first.err" &
+first_scheduled_pid=$!
+for attempt in {1..40}; do
+  [[ -f "$lock_marker" ]] && break
+  sleep 0.05
+done
+[[ -f "$lock_marker" ]] || { echo "FAIL: first scheduled run did not acquire its lock." >&2; exit 1; }
+if BACKUP_DIR="$WORK/backups" BACKUP_STATUS_FILE="$WORK/status-lock-second" INCIDENT_LOG="$WORK/incidents-lock-second.log" \
+  bash "$WORK/scripts/backup-scheduled.sh" >"$WORK/lock-second.out" 2>"$WORK/lock-second.err"; then
+  echo "FAIL: overlapping scheduled backup unexpectedly succeeded." >&2
+  exit 1
+fi
+grep -q "Another scheduled backup run is already active" "$WORK/lock-second.err" || {
+  echo "FAIL: overlapping scheduled backup failed for an unexpected reason." >&2
+  cat "$WORK/lock-second.err" >&2
+  exit 1
+}
+wait "$first_scheduled_pid"
+echo "PASS scheduled backup lock prevents overlapping encryption/rotation cycles"
 
 echo "backup-scheduled tests: PASS"
