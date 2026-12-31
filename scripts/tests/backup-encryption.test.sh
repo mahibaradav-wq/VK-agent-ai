@@ -545,6 +545,5 @@ fi
 }
 test ! -e "$work/outside-env"
 echo "PASS encrypted restore rejects symlink members before extraction"
-echo "backup-encryption tests: PASS"
 
 echo "backup-encryption tests: PASS"
