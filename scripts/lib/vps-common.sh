@@ -940,18 +940,19 @@ vps_query() {
 
 vps_snapshot_live_state() {
   local dest_dir="$1"
+  local snapshot_runtime="${VPS_SNAPSHOT_RUNTIME:-${VPS_RUNTIME:-compose}}"
   mkdir -p "$dest_dir"
   chmod 700 "$dest_dir"
-  vps_dump_database "$dest_dir/pre-restore.dump" || return 1
+  (VPS_RUNTIME="$snapshot_runtime" vps_dump_database "$dest_dir/pre-restore.dump") || return 1
   [[ -s "$dest_dir/pre-restore.dump" ]] || {
     echo "Pre-restore database snapshot is empty." >&2
     return 1
   }
-  vps_list_dump "$dest_dir/pre-restore.dump" || {
+  (VPS_RUNTIME="$snapshot_runtime" vps_list_dump "$dest_dir/pre-restore.dump") || {
     echo "Pre-restore database snapshot failed pg_restore validation." >&2
     return 1
   }
-  vps_archive_media "$dest_dir/pre-restore-media.tar.gz" || return 1
+  (VPS_RUNTIME="$snapshot_runtime" vps_archive_media "$dest_dir/pre-restore-media.tar.gz") || return 1
   [[ -s "$dest_dir/pre-restore-media.tar.gz" ]] || {
     echo "Pre-restore media snapshot is empty." >&2
     return 1
