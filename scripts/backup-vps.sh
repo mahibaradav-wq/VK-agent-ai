@@ -12,7 +12,7 @@ ENV_FILE="${ENV_FILE:-$ROOT_DIR/.env.production}"
 BACKUP_DIR="${BACKUP_DIR:-/opt/polka-social-backups}"
 VPS_RUNTIME="${VPS_RUNTIME:-compose}"
 
-vps_require_cmd tar sha256sum python3 || exit 1
+vps_require_cmd tar sha256sum python3 flock || exit 1
 if [[ "$VPS_RUNTIME" == "probe" ]]; then
   vps_require_cmd pg_dump pg_restore pg_isready psql || exit 1
   : "${PROBE_PGHOST:?Set PROBE_PGHOST for isolated backup tests}"
