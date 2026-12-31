@@ -282,8 +282,6 @@ fi
 }
 test ! -e "$work/outside-env"
 echo "PASS encrypted restore rejects symlink members before extraction"
-echo "backup-encryption tests: PASS"
- "$work/unpacked/polka-$stamp.sha256"
 
 # A validly named plaintext backup with a stale checksum must not be encrypted.
 mkdir -p "$work/corrupt-source" "$work/corrupt-output"
@@ -547,4 +545,6 @@ fi
 }
 test ! -e "$work/outside-env"
 echo "PASS encrypted restore rejects symlink members before extraction"
+echo "backup-encryption tests: PASS"
+
 echo "backup-encryption tests: PASS"
