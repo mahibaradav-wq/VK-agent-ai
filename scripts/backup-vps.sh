@@ -32,11 +32,12 @@ vps_require_free_bytes "$BACKUP_DIR" || exit 1
 mkdir -p "$BACKUP_DIR"
 chmod 700 "$BACKUP_DIR"
 
-# Prevent overlapping backup runs from writing the same timestamped set.
-exec 9>"$BACKUP_DIR/.backup-vps.lock"
-if ! flock -n 9; then
-  echo "Another backup is already running for $BACKUP_DIR." >&2
-  exit 75
+# Hold the lock in a supervising flock process, not in the backup shell.
+# --close prevents grandchildren (e.g. a delayed pg_dump probe) from keeping
+# the lock after this script is interrupted.
+if [[ "${BACKUP_LOCK_HELD:-false}" != "true" ]]; then
+  exec flock -n --close "$BACKUP_DIR/.backup-vps.lock" \
+    env BACKUP_LOCK_HELD=true "$0" "$@"
 fi
 
 timestamp="$(date -u +%Y%m%dT%H%M%SZ)"
