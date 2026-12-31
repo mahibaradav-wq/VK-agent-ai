@@ -739,6 +739,7 @@ if [[ -f "$STATE/app.running" ]]; then
 else
   log_fail "app not restored after interrupt"
 fi
+assert_ok "backup lock released after interrupted backup child exits" flock -n "$BACKUP/.backup-vps.lock" -c true
 
 ENV_PROBE="$WORK/prod.env"
 cat >"$ENV_PROBE" <<'EOF'
@@ -946,7 +947,7 @@ git -C "$ROLLBACK_ROOT" checkout -q "$new_sha"
 : >"$STATE/app.running"
 : >"$STATE/worker.running"
 assert_ok "rollback --apply B restores, keeps writers stopped, then starts previous image" \
-  env PATH="$WORK/rollback-bin:$PATH" VPS_RUNTIME=compose VPS_APP_DIR="$ROLLBACK_ROOT" \
+  env PATH="$WORK/rollback-bin:$PATH" VPS_RUNTIME=compose VPS_SNAPSHOT_RUNTIME=probe VPS_APP_DIR="$ROLLBACK_ROOT" \
   COMPOSE_FILE="$ROLLBACK_ROOT/docker-compose.prod.yml" ENV_FILE="$ROLLBACK_ROOT/.env.production" \
   VPS_STATE_DIR="$ROLLBACK_ROOT/.vps-state" HEALTHCHECK_ATTEMPTS=1 HEALTHCHECK_INTERVAL_SECONDS=1 \
   CONFIRM_RESTORE=YES RESTORE_CONFIRM=RESTORE ROLLBACK_SNAPSHOT_LOG="$ROLLBACK_SNAPSHOT_LOG" \
@@ -977,7 +978,7 @@ fi
 # Repeat rollback B with the same timestamp; BASHPID must keep snapshot paths distinct.
 git -C "$ROLLBACK_ROOT" checkout -q "$new_sha"
 assert_ok "second rollback --apply B completes with fixed timestamp" \
-  env PATH="$WORK/rollback-bin:$PATH" VPS_RUNTIME=compose VPS_APP_DIR="$ROLLBACK_ROOT" \
+  env PATH="$WORK/rollback-bin:$PATH" VPS_RUNTIME=compose VPS_SNAPSHOT_RUNTIME=probe VPS_APP_DIR="$ROLLBACK_ROOT" \
   COMPOSE_FILE="$ROLLBACK_ROOT/docker-compose.prod.yml" ENV_FILE="$ROLLBACK_ROOT/.env.production" \
   VPS_STATE_DIR="$ROLLBACK_ROOT/.vps-state" HEALTHCHECK_ATTEMPTS=1 HEALTHCHECK_INTERVAL_SECONDS=1 \
   CONFIRM_RESTORE=YES RESTORE_CONFIRM=RESTORE ROLLBACK_SNAPSHOT_LOG="$ROLLBACK_SNAPSHOT_LOG" \
